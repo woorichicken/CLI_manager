@@ -1,9 +1,10 @@
 import { test, expect } from '@playwright/test'
 import { ClosedMemos } from '../../src/main/ClosedMemos'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
-import { HostMemos } from '../../src/main/HostMemos'
+import { HostMemos, MEMO_SEND_MAX_BYTES } from '../../src/main/HostMemos'
 import type { TerminalSession, Workspace } from '../../src/shared/types'
 import { closedMemoCards, memoCardsOf, type MemoCardItem } from '../../src/renderer/src/utils/memoCards'
+import { lastMemoWriteSeq, memoTimeOf, noteMemoWrite } from '../../src/renderer/src/utils/memoWrites'
 import { MEMO_ORDERS, orderMemos } from '../../src/renderer/src/utils/memoOrder'
 
 /** T2280 — the Memos tab's Sort, and when a memo was last edited: kept from every way a memo is written, never made up. */
@@ -121,4 +122,52 @@ test('T2280 the time goes between Macs with the memo, and only a time that is on
     service.writeMemoFromAnotherMac('s1', { pages: ['d'], base: ['c'], editedAt: 'x' }, 'host-sessions@Mac', true)
     expect(workspaces[0].sessions[0].memoEditedAt).toBeGreaterThanOrEqual(before)
     expect(memoCardsOf(workspaces, [], () => ['p'])[1].editedAt).toBeUndefined()
+})
+
+test('T2280 what a window saves is dated as main dates it: by the words', () => {
+    noteMemoWrite('w', ['a', ''], 'pad', ['a'])
+    expect(memoTimeOf('w'), 'a page with nothing on it').toBeUndefined()
+    const before = Date.now()
+    noteMemoWrite('w', ['b'], 'page', ['a'])
+    const edited = memoTimeOf('w')!
+    expect(edited.editedAt).toBeGreaterThanOrEqual(before)
+    noteMemoWrite('w', ['b', ' '], 'pad', ['b'])
+    expect(memoTimeOf('w')).toBe(edited)
+    expect(lastMemoWriteSeq()).toBeGreaterThan(edited.seq)
+})
+
+test('T2280 opened again just as a late save dates the closed memo anew: the same words are not kept twice', async () => {
+    const data: Record<string, unknown> = {}
+    const clock = { now: 1 }
+    const closed = new ClosedMemos({ store: { get: (key) => data[key], set: (key, value) => { data[key] = value } }, now: () => clock.now++ })
+    const talk = { conversationId: 'c' }
+    const close = (): void => closed.keep({ id: 's', name: 'S', memo: 'words', cliSessionId: 'c' }, 'W')
+    const open = (meanwhile: () => void) => closed.openWith(talk, async (readMemo) => { readMemo(); meanwhile(); return { terminalStarted: true } })
+    close()
+    await open(() => { closed.lateSave('s', ['words!']); closed.lateSave('s', ['words']) })
+    expect(closed.list()).toEqual([])
+    close()
+    await open(() => { closed.lateSave('s', ['words and more']) })
+    expect(closed.list().map(({ pages }) => pages), 'other words are').toEqual([['words and more']])
+})
+
+test('T2280 a memo that just fits what a Mac reads of one call still goes, without its time', async () => {
+    const room = MEMO_SEND_MAX_BYTES - Buffer.byteLength(JSON.stringify({ pages: [''], base: [''] }))
+    let workspaces = [{ id: 'w', name: 'W', path: '/w', sessions: [{ id: 's', name: 'x', remote: { host: 'mini', via: 'daemon', hostOwned: true }, hostMemo: { base: [''] } }] }] as unknown as Workspace[]
+    const bodies: Buffer[] = []
+    const service = new ControlApiService({
+        store: { get: (key: string) => (key === 'workspaces' ? structuredClone(workspaces) : undefined), set: (_k: string, next: Workspace[]) => { workspaces = next } },
+        terminals: { events: { on: () => undefined }, hasTerminal: () => false }, mirror: new Proxy({}, { get: () => () => false }), hookStatus: () => null, broadcast: () => undefined,
+        remoteHosts: () => [{ id: 'h', name: 'Mini', target: 'mini', enabled: true, runsCliManager: true, createdAt: 1 }],
+        remoteApi: async (_d: string, _n: string, request: { body: Buffer }) => { bodies.push(request.body); return { status: 200, headers: {}, body: Buffer.from('{"ok":true}') } }
+    } as unknown as ControlApiDeps)
+    service.saveWindowMemo('s', 'short')
+    await expect.poll(() => bodies.length).toBe(1)
+    expect(JSON.parse(bodies[0].toString())).toMatchObject({ pages: ['short'], editedAt: workspaces[0].sessions[0].memoEditedAt })
+    workspaces[0].sessions[0].hostMemo = { base: [''] }
+    service.saveWindowMemo('s', 'x'.repeat(room))
+    await expect.poll(() => bodies.length).toBe(2)
+    expect(bodies[1].length).toBe(MEMO_SEND_MAX_BYTES)
+    expect(JSON.parse(bodies[1].toString())).not.toHaveProperty('editedAt')
+    await expect.poll(() => workspaces[0].sessions[0].hostMemo).not.toHaveProperty('tooLong')
 })

@@ -32,6 +32,9 @@ function keptWith(pages: readonly unknown[], at: readonly number[]): { pages: st
     return { pages: written(pages), ...(starred.length > 0 ? { starred } : {}) }
 }
 
+/** To compare two: the same words edited and put back are the same memo. */
+const undatedText = (memo: ClosedMemo | null): string => JSON.stringify({ ...memo, editedAt: undefined })
+
 function readConversation(value: unknown): ConversationPlace | null {
     const { conversationId, remoteHost } = (value && typeof value === 'object' ? value : {}) as Partial<ConversationPlace>
     if (typeof conversationId !== 'string' || !conversationId) return null
@@ -144,7 +147,7 @@ export class ClosedMemos {
     async openWith<Opened extends { terminalStarted: boolean }>(place: ConversationPlace, open: (readMemo: () => ClosedMemo | undefined) => Promise<Opened>): Promise<Opened> {
         let memo: ClosedMemo | undefined
         const opened = await open(() => (memo = this.closedLast(place)))
-        if (memo && opened.terminalStarted && JSON.stringify(this.of(memo.sessionId)) === JSON.stringify(memo)) this.handOver(memo)
+        if (memo && opened.terminalStarted && undatedText(this.of(memo.sessionId)) === undatedText(memo)) this.handOver(memo)
         return opened
     }
 

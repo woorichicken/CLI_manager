@@ -12,7 +12,8 @@ interface Lists {
 /**
  * The cards in the order picked under Sort. What changes their places later (an edit, a write from the phone) waits
  * until the person left the list, pointer and keyboard, and no card is being edited: none moves from where they are
- * about to press. Picking an order applies at once.
+ * about to press. Picking an order applies at once. A pointer that has only lain there since the page was drawn, or the
+ * order picked, is not in use.
  */
 export function useMemoOrder(list: React.RefObject<HTMLElement | null>, { open, closed }: Lists, editing: boolean, storedRead: boolean) {
     const [order, setOrder] = useState(storedMemoOrder)
@@ -27,21 +28,37 @@ export function useMemoOrder(list: React.RefObject<HTMLElement | null>, { open, 
     }, [order])
     const read = storedRead && (order !== 'viewed' || viewedIds !== null)
 
-    const shown = useRef({ view: '', places: new Map<string, number>() })
+    const picks = useRef(0)
+    const touched = useRef(false)
+    useEffect(() => {
+        const box = list.current
+        const touch = (event: PointerEvent): void => {
+            if (event.type === 'pointerdown' || event.movementX !== 0 || event.movementY !== 0) touched.current = true
+        }
+        box?.addEventListener('pointermove', touch)
+        box?.addEventListener('pointerdown', touch)
+        return () => {
+            box?.removeEventListener('pointermove', touch)
+            box?.removeEventListener('pointerdown', touch)
+        }
+    }, [list])
+
+    const shown = useRef({ pick: -1, places: new Map<string, number>() })
     const [, lookAgain] = useState(0)
     const inUse = (): boolean => {
         const [box, focused] = [list.current, document.activeElement]
-        return editing || (!!box && (box.matches(':hover') || (focused !== box && box.contains(focused) && focused!.matches(':focus-visible, textarea'))))
+        return editing || (!!box && ((touched.current && box.matches(':hover')) || (focused !== box && box.contains(focused) && focused!.matches(':focus-visible, textarea'))))
     }
-    const view = `${order} ${read}`
-    const holds = order !== 'sidebar' && shown.current.view === view && inUse()
-    const wanted: Lists = { open: orderMemos(open, order, viewedIds ?? []), closed: orderMemos(closed, order, viewedIds ?? []) }
+    const isAwaited = order === 'viewed' && viewedIds === null
+    const holds = isAwaited || (order !== 'sidebar' && shown.current.pick === picks.current && inUse())
+    // which closed sessions were viewed is not kept: those stay in the order of the list they are in
+    const wanted: Lists = { open: orderMemos(open, order, viewedIds ?? []), closed: orderMemos(closed, order === 'viewed' ? 'sidebar' : order, []) }
     const placeOf = ({ sessionId }: MemoCardItem): number => shown.current.places.get(sessionId) ?? shown.current.places.size
     const held = (items: MemoCardItem[]): MemoCardItem[] => (holds ? [...items].sort((a, b) => placeOf(a) - placeOf(b)) : items)
     const drawn: Lists = { open: held(wanted.open), closed: held(wanted.closed) }
     const isBehind = [...drawn.open, ...drawn.closed].some((item, at) => item !== [...wanted.open, ...wanted.closed][at])
     useLayoutEffect(() => {
-        shown.current = { view, places: new Map([...drawn.open, ...drawn.closed].map(({ sessionId }, at) => [sessionId, at])) }
+        shown.current = { pick: picks.current, places: new Map([...drawn.open, ...drawn.closed].map(({ sessionId }, at) => [sessionId, at])) }
     })
     useEffect(() => {
         if (!isBehind) return undefined
@@ -55,6 +72,8 @@ export function useMemoOrder(list: React.RefObject<HTMLElement | null>, { open, 
         order,
         read,
         pick: (next: MemoOrder): void => {
+            picks.current++
+            touched.current = false
             setOrder(next)
             storeMemoOrder(next)
         }

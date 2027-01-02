@@ -50,6 +50,10 @@ ssh + tmux, and terminals opened here on another Mac (slice 3a) on their existin
   sent, also while the end waits (0036): Undo sends them, and else they go when the session shows here again. `HostMemos`
   holds these rules. When the words last changed goes along both ways (2027-01-02, for the Memos tab's Sort): the host's time
   counts, words written while it was away keep the time they were written, and a host that does not say leaves it unknown.
+  Three times are not the time of the typing: two memos joined into one get the time they were joined; an edit sent by an
+  older app, which does not say when, gets the time the host received it; and between two Macs whose clocks differ, a time
+  still to come counts as the time of receipt, while one that is behind is taken as it is. A memo so long that its time
+  would take it past what the host reads of one call goes without it, and counts as edited when received.
 - Only the app on another Mac may call that route. The person put memo writing by an AI on hold (2026-10-27), so a direct
   call, another client name, and a memo route passed through `/v1/hosts/:host/api` or `host_api` are all refused with
   `403 memo_not_writable`. The client name is self-reported: this keeps the promise to callers that say who they are, and

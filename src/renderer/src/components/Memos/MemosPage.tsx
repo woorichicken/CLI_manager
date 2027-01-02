@@ -10,7 +10,7 @@ import { moveStars } from '../../../../shared/memoStars'
 import { memoStarsOf, useMemoStarChanges } from '../../utils/memoStars'
 import { closedMemoCards, importantPages, memoCardsOf, memoMatches, type MemoCardItem } from '../../utils/memoCards'
 import { MEMO_ORDERS, type MemoOrder } from '../../utils/memoOrder'
-import { lastMemoWriteSeq, memoWriteOf, useMemoWriteSeq } from '../../utils/memoWrites'
+import { lastMemoWriteSeq, memoTimeOf, memoWriteOf, useMemoWriteSeq } from '../../utils/memoWrites'
 import { otherLayerOpen } from '../../utils/pageEscapeLayers'
 import { hasPrimaryModifier } from '../../utils/platform'
 import { useShortcutKeys } from '../../utils/shortcutHints'
@@ -136,12 +136,11 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
 
     const live = useMemo(() => {
         const savedOf = (session: TerminalSession): { pages: string[]; editedAt?: number } => {
-            const write = memoWriteOf(session.id)
             const ended = closedAt.get(session.id)
-            if (write && write.seq > Math.max(stored?.seq ?? 0, ended ?? 0)) return { pages: write.pages, editedAt: write.editedAt ?? undefined }
-            const own = savedIn(session)
-            const kept = ended === undefined ? stored?.memos.get(session.id) : undefined
-            return kept ? { pages: kept.pages, editedAt: kept.editedAt ?? own.editedAt } : own
+            const read = (ended === undefined && stored?.memos.get(session.id)) || savedIn(session)
+            const isLater = (heard: { seq: number } | undefined): boolean => heard !== undefined && heard.seq > Math.max(stored?.seq ?? 0, ended ?? 0)
+            const [write, time] = [memoWriteOf(session.id), memoTimeOf(session.id)]
+            return { pages: isLater(write) ? write!.pages : read.pages, editedAt: isLater(time) ? time!.editedAt ?? undefined : read.editedAt }
         }
         return memoCardsOf(workspaces, folders, (session) => savedOf(session).pages, editing?.id ?? null, (session, pages) => moveStars(memoStarsOf(session), pages), (session) => savedOf(session).editedAt)
     // `writeSeq` and `starChanges` are what makes `memoWriteOf` and `memoStarsOf` answer anew
@@ -197,6 +196,7 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
         if (sorted.read) leftAt.current = null
     }, [sorted.read])
     const pickOrder = (order: MemoOrder): void => {
+        leftAt.current = null
         setEditing(null)
         sorted.pick(order)
         list.current?.scrollTo({ top: 0 })
@@ -317,9 +317,9 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
                     </Button>
                 )}
                 {total > 0 && (
-                    <label className="shrink-0 flex items-center gap-1.5">
+                    <label className="min-w-0 flex items-center gap-1.5">
                         Sort
-                        <span className="w-[132px]">
+                        <span className="min-w-0 w-[132px]">
                             <Select value={sorted.order} onChange={(event) => pickOrder(event.target.value as MemoOrder)}
                                 title="Order of the cards. Those it says nothing of come last, in the sidebar's order." data-memos-order>
                                 {MEMO_ORDERS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}

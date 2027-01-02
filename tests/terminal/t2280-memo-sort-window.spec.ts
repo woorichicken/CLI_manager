@@ -14,6 +14,7 @@ import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '@r/design/tokens.css'
 import { MemosPage } from '@r/components/Memos/MemosPage'
+import { SessionMemo } from '@r/components/SessionMemo'
 import { HostMemos } from '../../main/HostMemos'
 import { readMemoEdit } from '../../shared/memoStars'
 
@@ -32,21 +33,27 @@ const memos = new HostMemos({
 })
 const drawn = structuredClone(workspaces)
 Object.assign(window, {
+    hostSaysWhen: (id: string, memoEditedAt: number) => tellSession({ type: 'updated', sessionId: id, session: structuredClone({ ...workspaces.flatMap((w) => w.sessions).find((s) => s.id === id)!, memoEditedAt }) }),
     phoneWrites: (id: string, pages: string[]) => memos.write(id, pages, { tell: true }),
     api: {
         updateSessionMemo: async (_w: string, id: string, memo: string, more: string[], seen: string[], from: number[]) => memos.write(id, [memo, ...more], { seen, edit: readMemoEdit(seen, [memo, ...more], from) }),
-        getRecentSessions: async () => { await new Promise((resolve) => setTimeout(resolve, 60)); return ['gone', 's6', 's1'] },
-        onMemoStarred: () => () => {}, onControlApiSession: (listener: typeof tellSession) => { tellSession = listener; return () => {} },
+        getRecentSessions: async () => { await new Promise((resolve) => setTimeout(resolve, Number(localStorage.getItem('recent-wait') ?? 60))); return ['gone', 's6', 's1'] },
+        listChatCommands: async () => [], onMemoStarred: () => () => {}, onControlApiSession: (listener: typeof tellSession) => { tellSession = listener; return () => {} },
         onSessionScreenStatus: () => () => {}, onYourTurn: () => () => {}, getYourTurn: async () => ({}), getSessionScreenStatuses: async () => ({ enabled: false, running: true, statuses: [] }),
         getWorkspaces: async () => structuredClone(workspaces), onClosedMemosChanged: () => () => {}, listClosedMemos: async () => structuredClone(closed)
     }
 })
 function Page() {
     const [active, setActive] = useState(true)
-    Object.assign(window, { show: setActive })
-    return <div style={{ position: 'absolute', inset: '60px 0 0 0' }}>
+    const [pad, setPad] = useState(false)
+    const [width, setWidth] = useState<number | undefined>()
+    Object.assign(window, { show: setActive, pad: setPad, pageWidth: setWidth })
+    return <><div style={{ position: 'absolute', inset: '60px 0 0 0', width }}>
         <MemosPage active={active} workspaces={drawn as never} folders={[]} paper={'dark' as never} onShowSession={() => {}} onBack={() => {}} />
     </div>
+    {pad && <div style={{ position: 'absolute', zIndex: 100, right: 0, bottom: 0, width: 420, height: 320 }}>
+        <SessionMemo sessionId="s6" workspaceId="w1" initialMemo={WORDS[6]} visible paper={'yellow' as never} />
+    </div>}</>
 }
 createRoot(document.getElementById('root')!).render(<Page />)
 `
@@ -63,6 +70,12 @@ const live = (): Promise<string> => view.page.locator('[data-memo-live] > [data-
 const closedOnes = (): Promise<string> => view.page.locator('[data-memos-closed] [data-memo-card]').evaluateAll((cards) => cards.map((card) => (card as HTMLElement).dataset.memoCard).join(' '))
 const card = (id: string) => view.page.locator(`[data-memo-card="${id}"]`)
 const size = (width: number, height: number): Promise<void> => view.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setContentSize(w, h), [width, height])
+const tell = (name: string, ...args: unknown[]): Promise<void> => view.page.evaluate(([name, args]) => { (window as unknown as Record<string, (...args: unknown[]) => void>)[name as string](...(args as unknown[])) }, [name, args] as const)
+const reopen = async (): Promise<void> => {
+    await tell('show', false)
+    await tell('show', true)
+    await expect(view.page.locator('[data-memo-card]')).toHaveCount(14)
+}
 const leave = (): Promise<void> => view.page.mouse.move(5, 5)
 
 test.beforeAll(async () => {
@@ -189,6 +202,102 @@ test('T2280 an order picked while a memo is written: its words are saved, and th
     await view.page.evaluate(() => (window as unknown as { show: (on: boolean) => void }).show(false))
     await view.page.evaluate(() => (window as unknown as { show: (on: boolean) => void }).show(true))
     await expect.poll(live, 'the tab opened again').toBe('s8 s5 s9 s2 s7 s0 s1 s3 s4 s6 s10 s11')
+})
+
+for (const way of ['a new page with nothing on it', 'typed and taken back', 'a new page in the session\'s own memo']) {
+    test(`T2280 ${way} is no edit: the card keeps its place, as after the tab is opened again`, async () => {
+        test.skip(BEFORE)
+        await sort().selectOption('edited')
+        if (way.includes('own memo')) {
+            await tell('pad', true)
+            await view.page.locator('[data-session-memo-toggle]').click()
+            await view.page.getByTestId('session-memo-new-page').click()
+        } else {
+            await card('s6').hover()
+            await card('s6').locator('[data-memo-edit]').click()
+            if (way.includes('page')) await card('s6').locator('[data-memo-new-page]').click()
+            else {
+                await card('s6').locator('[data-memo-box]').press('a')
+                await card('s6').locator('[data-memo-box]').press('Backspace')
+            }
+        }
+        await view.page.waitForTimeout(800)
+        await view.page.locator('[data-memos-find]').click()
+        await view.page.waitForTimeout(500)
+        expect(await live()).toBe(EDITED)
+        await reopen()
+        await expect.poll(live).toBe(EDITED)
+    })
+}
+
+test('T2280 only the time is corrected by the other Mac: the open tab takes it, also after an edit here', async () => {
+    test.skip(BEFORE)
+    await sort().selectOption('edited')
+    await tell('hostSaysWhen', 's3', 450)
+    await expect.poll(live).toBe('s5 s3 s9 s2 s7 s0 s1 s4 s6 s8 s10 s11')
+    await tell('phoneWrites', 's3', ['from the phone'])
+    await expect.poll(live).toBe('s3 s5 s9 s2 s7 s0 s1 s4 s6 s8 s10 s11')
+    await tell('hostSaysWhen', 's3', 350)
+    await expect.poll(live).toBe('s5 s9 s3 s2 s7 s0 s1 s4 s6 s8 s10 s11')
+})
+
+test('T2280 the sessions viewed are told late: no card moves under the pointer, nor while one is written', async () => {
+    test.skip(BEFORE)
+    const VIEWED = 's6 s1 s0 s2 s3 s4 s5 s7 s8 s9 s10 s11'
+    await view.page.evaluate(() => localStorage.setItem('recent-wait', '500'))
+    await sort().selectOption('edited')
+    await expect.poll(live).toBe(EDITED)
+    await sort().selectOption('viewed')
+    await card('s9').hover()
+    await view.page.waitForTimeout(900)
+    expect(await live(), 'the pointer is on a card').toBe(EDITED)
+    await leave()
+    await expect.poll(live).toBe(VIEWED)
+
+    await sort().selectOption('name')
+    await sort().selectOption('viewed')
+    const before = await live()
+    await card('s9').hover()
+    await card('s9').locator('[data-memo-edit]').click()
+    await leave()
+    await view.page.waitForTimeout(900)
+    expect(await live(), 'one is written').toBe(before)
+})
+
+test('T2280 a pointer that only lies where the tab opens does not keep the cards from their order', async () => {
+    test.skip(BEFORE)
+    await view.page.evaluate(() => localStorage.setItem('recent-wait', '300'))
+    await sort().selectOption('viewed')
+    await expect.poll(live).toBe('s6 s1 s0 s2 s3 s4 s5 s7 s8 s9 s10 s11')
+    await tell('show', false)
+    await view.page.mouse.move(300, 200)
+    await tell('show', true)
+    await expect.poll(live).toBe('s6 s1 s0 s2 s3 s4 s5 s7 s8 s9 s10 s11')
+})
+
+test('T2280 picked while the place the page was left at is not back yet: it stays at the top', async () => {
+    test.skip(BEFORE)
+    await size(640, 400)
+    await sort().selectOption('viewed')
+    await expect.poll(live).toMatch(/^s6 s1 /)
+    await view.page.locator('[data-memos-list]').evaluate((box) => { box.scrollTop = 150 })
+    await view.page.waitForTimeout(100)
+    await view.page.evaluate(() => localStorage.setItem('recent-wait', '500'))
+    await reopen()
+    await sort().selectOption('edited')
+    await view.page.waitForTimeout(900)
+    expect(await view.page.locator('[data-memos-list]').evaluate((box) => box.scrollTop)).toBe(0)
+})
+
+test('T2280 a page 120 wide (the sidebar open in a 400 window): Sort stays on it', async () => {
+    test.skip(BEFORE)
+    await size(400, 800)
+    await tell('pageWidth', 120)
+    await expect.poll(() => view.page.locator('[data-memos-page]').evaluate((el) => el.clientWidth)).toBe(120)
+    const [select, label] = await sort().evaluate((el) => [el, el.closest('label')!].map((one) => one.getBoundingClientRect().right))
+    expect(Math.max(select, label)).toBeLessThanOrEqual(120)
+    expect(await sort().evaluate((el) => el.clientWidth)).toBeGreaterThan(40)
+    if (SHOTS) await view.page.screenshot({ path: path.join(SHOTS, `memos-page-120-${LABEL}.png`), clip: { x: 0, y: 0, width: 200, height: 500 } })
 })
 
 for (const width of [1200, 640, 520, 400]) {
