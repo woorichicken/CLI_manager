@@ -161,7 +161,7 @@ const SCREEN_BEHIND = {
     message: "This app's copy of the screen has not caught up with the terminal, so nothing was typed. Open the Terminal and go on there; your message stays here."
 } as const satisfies ChatSendResult
 const NOT_ANSWERED_BEHIND = "This app's copy of the screen has not caught up with the terminal, so this question may not be the one there now. Open the Terminal and answer it there."
-const KEYS_GOING_IN = 'Another program is pressing keys on this question, so your answer was not sent — look at it again before answering.'
+const KEYS_GOING_IN = 'Another program was pressing keys in this terminal, so your answer was not sent. Look at the question before you answer.'
 const ANSWER_CUT_SHORT = "Part of this answer went to the terminal, then this app's copy of the screen stopped following it, so the rest was not sent. Open the Terminal and finish the answer there."
 const TERMINAL_REPLACED = "This session's terminal was replaced by a new one, so nothing more was typed. Look at it again."
 const WAITS_IN_NEW_TERMINAL = "This session's terminal was replaced by a new one. The message waits for the agent there."

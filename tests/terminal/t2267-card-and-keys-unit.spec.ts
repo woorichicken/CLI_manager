@@ -65,6 +65,21 @@ test('T2267 keys that came with words do not go to the question after the one a 
     expect([await sent, it.chosen]).toEqual([{ code: 'awaiting_input', written: true }, ['Red']])
 })
 
+test('T2267 words typed after a card was answered are submitted by the Enter that came with them', async () => {
+    const it = await twoSenders()
+    const beforeText = it.api as unknown as { settleAfterEscape(): Promise<void> }
+    let answered = (): void => {}
+    const card = new Promise<void>((done) => { answered = done })
+    const atText = new Promise<void>((reached) => { beforeText.settleAfterEscape = async () => { reached(); await card } })
+    const sent = it.lead({ text: 'go on', submit: false, keys: ['enter'] })
+    await atText
+    it.pane.questions.push(COLOUR)
+    it.draw()
+    expect(await (await it.card())(0)).toBe('answered')
+    answered()
+    expect([await sent, it.prompts, it.chosen]).toEqual(['sent', ['go on'], ['Red']])
+})
+
 test('T2267 keys sent before a card whose answer was refused answer the question', async () => {
     const it = await twoSenders({ questions: [COLOUR, NEXT] })
     const press = await it.card()
@@ -79,7 +94,7 @@ test('T2267 a card pressed while keys go in says so, and not that its question c
     const keys = it.lead({ keys: ['up', 'up', 'enter'] })
     await it.wrote('api')
     const refused = await it.chat.answerPrompt(ID, { signature, optionIndex: GREEN })
-    expect(refused).toMatchObject({ status: 'rejected', reason: 'not_answerable', message: expect.stringContaining('pressing keys') })
+    expect(refused).toMatchObject({ status: 'rejected', reason: 'not_answerable', message: expect.stringContaining('was pressing keys in this terminal') })
     expect([await keys, it.chosen]).toEqual(['sent', ['Red']])
 })
 

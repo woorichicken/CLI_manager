@@ -1204,7 +1204,9 @@ asks who is in front (`TerminalManager.foregroundBotProcess`) before the text, b
     typed, they go to that one; read the screen again after answering.
   - Keys that come while someone answers the question on its Chat card: `409 awaiting_input`. The ones left are not
     pressed, and `written` says whether anything of the same request went in before. Keys received before that answer had gone in
-    are refused the same way when their turn comes after it. An answer on the card is refused while keys go in.
+    are refused the same way when their turn comes after it. An answer on the card is refused while keys go in. Keys after words of the
+    same request are judged by when those words were typed. A `force` text typed while the card is answered is the exception: the keys
+    after it go in.
 
 After this app has restarted, it types the resume (or start) command of each agent session into a new shell. Until that
 agent has drawn its input, whatever goes in through the app — `/input` (also with `force`, also `keys`), a bot's wake,

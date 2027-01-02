@@ -2592,7 +2592,7 @@ export class ControlApiService {
             // the first keys after text that was not submitted are for that text; what a key opened, the next ones answer
             if (unsent) refuseNewQuestion(unsent)
             if (key === '\r' && unsent && mixed(unsent)) return false
-            const isLate = received.at <= (this.cardAnsweredAt.get(sessionId) ?? 0)
+            const isLate = (typedSince ?? received.at) <= (this.cardAnsweredAt.get(sessionId) ?? 0)
             if (isLate || this.typing.get(sessionId) === 'card') {
                 throw inputStopped('awaiting_input', `The question on the screen ${isLate ? 'was' : 'is being'} answered on its Chat card${written ? ', so the keys after what was already typed were not pressed' : '. Nothing was typed'}. Read the screen before you send keys again.`, written)
             }
