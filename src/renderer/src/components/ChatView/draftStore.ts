@@ -20,7 +20,8 @@ function readStrings(key: string, ifBroken: Record<string, string> = {}): Record
 }
 const unsaved = new Set<string>()
 function store(key: string, held: Record<string, string>): void {
-    const mine = Object.fromEntries([...unsaved].map((id) => [id, held[id]]))
+    // a draft whose conversation this window does not know keeps the one in storage
+    const mine = Object.fromEntries([...unsaved].filter((id) => id in held || !(id in drafts)).map((id) => [id, held[id]]))
     const next = JSON.stringify({ ...readStrings(key, held), ...mine })
     if (next !== localStorage.getItem(key)) localStorage.setItem(key, next)
 }

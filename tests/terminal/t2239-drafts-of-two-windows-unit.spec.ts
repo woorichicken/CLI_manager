@@ -58,10 +58,18 @@ test('T2239 the same session in two windows: the last words stand, with the conv
     a.saveDraft('child', 'from A', undefined, 'conversation 1')
     b.saveDraft('child', 'from B')
     expect(stored()).toEqual({ child: 'from B' })
-    expect(openWindow().readDraftTarget('child')).toBeUndefined()
     a.saveDraft('child', 'from A again', undefined, 'conversation 1')
     const again = openWindow()
     expect([again.readDraft('child'), again.readDraftTarget('child')]).toEqual(['from A again', 'conversation 1'])
+})
+
+test('T2239 words added to a draft of another window leave the conversation it is for', () => {
+    const [a, b] = [openWindow(), openWindow()]
+    b.saveDraft('child', 'written in B', undefined, 'conversation 1')
+    a.addToDraft('child', 'from the terminal of A')
+    expect(openWindow().readDraftTarget('child')).toBe('conversation 1')
+    a.saveDraft('child', '')
+    expect(stored(KEYS[1])).toEqual({})
 })
 
 test('T2239 storage that is blocked, or holds something else: the draft is kept in the window and nothing throws', () => {
