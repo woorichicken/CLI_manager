@@ -35,23 +35,7 @@ whose version has shipped, then deletes them in a commit that says what was done
   - **Do**: give the jobs that run a script a summary, since their row says nothing until someone writes one.
   - **Not before**: an older app drops the field and answers `200`.
 
-- **`clim checklist` and a question marked read** (decision 0027 — the `climanager-session` skill)
-  - **Waits for**: the release that carries it: an item of `GET /v1/checklist-items` that asks has `ask.readAt` (`null` while unread).
-  - **Do**: show «read» beside a question that was read, in the lists that show `needs_you`. Say in the bots' instructions that
-    asking again makes it unread, so a bot does not ask again only to be seen.
-  - **Not before**: an older app leaves the field out, which says nothing either way.
-
-- **`clim doctor` and a terminal host of an ended login** (decision 0023 — the `climanager-session` skill)
-  - **Waits for**: the release that carries it: `GET /v1/health` answers with `terminalHostLogin`.
-  - **Do**: have `clim doctor` warn when it is `ended`, and say that «End all and reopen» in the app on that Mac fixes it.
-  - **Not before**: an older app leaves the field out, which says nothing either way.
-
 - **GitHub subfolders (T2057)** — Once the installed app shows a subfolder and commit in the approval dialog for a GitHub folder link, replace the root-only installer guidance in `climanager-plugin/SKILL.md` with the link format and the first supported app version. Older apps require a root manifest.
-
-- **`clim quick-replies` with another Mac's list** (decision 0042 — the `climanager-session` skill)
-  - **Waits for**: the release that carries it: `GET /v1/quick-replies` answers with `from`.
-  - **Do**: add `clim quick-replies from [<Mac>|this]` over `/v1/quick-reply-source`, and print `from` in the list.
-  - **Not before**: an older app answers `404`.
 
 - **Finish the other-Macs move on the Mac mini** (PR #339, decision 0024 slice 5 — the skill side shipped with 1.53)
   - **Waits for**: the Mac mini's CLI Manager updated to 1.53.0 (`clim --on "Mac mini" doctor` answered 1.52.0 on 2026-12-18).
