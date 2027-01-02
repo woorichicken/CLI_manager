@@ -1068,8 +1068,8 @@ export class ControlApiService {
     }
 
     /** Sessions with input on its way, or with a first prompt the app still has to give. */
-    inputUnderway(): string[] {
-        return [...this.typingLanes.keys(), ...[...this.firstPrompts].filter((id) => !this.deps.starts?.agentHasPrompt(id))]
+    inputUnderway(installing = false): string[] {
+        return [...this.typingLanes.keys(), ...[...this.firstPrompts].filter((id) => installing || !this.deps.starts?.agentHasPrompt(id))]
     }
 
     /** `began` names the session once there is one. */
