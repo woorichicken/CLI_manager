@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from 'react'
 import type { ChatTransport } from '../../../../shared/conversation'
 import { splitReply } from '../../../../shared/replyTo'
+import { readAttachments } from './attachmentStore'
+import { fileMention } from './chatLib'
 import { addToDraft, readDraft, replaceDraft } from './draftStore'
 
 /**
@@ -75,13 +77,25 @@ export async function draftToTerminal(transport: ChatTransport, sessionId: strin
     else if (result.reason === 'screen_behind') showHandoffNotice(sessionId, HANDOFF_TEXT.behind)
 }
 
+/** A message the terminal took without its Enter came back to the Chat box, as its first line, and is in the input line too. */
+function opensDraft(sessionId: string, line: string): boolean {
+    // the terminal draws decomposed letters composed, and nothing for a space at the end
+    const shown = (text: string): string => text.normalize('NFC').trimEnd()
+    const { words } = splitReply(readDraft(sessionId))
+    const first = words.split('\n')[0]
+    if (!first.trim() && words.trim()) return false
+    const files = readAttachments(sessionId).flatMap(({ path }) => (path ? [fileMention(path)] : []))
+    return [first, [...files, first].join(' ')].some((sent) => shown(sent) === shown(line))
+}
+
 /** Leaving the terminal for Chat. */
 export async function draftFromTerminal(transport: ChatTransport, sessionId: string): Promise<void> {
     if (!transport.takeTerminalDraft) return
     const result = await transport.takeTerminalDraft(sessionId).catch(() => null)
     if (!result) return
-    if (result.status === 'moved') addToDraft(sessionId, result.text)
-    else if (result.status === 'left') {
+    if (result.status === 'moved') {
+        if (!opensDraft(sessionId, result.text)) addToDraft(sessionId, result.text)
+    } else if (result.status === 'left') {
         const texts: Partial<Record<typeof result.reason, string>> = { several_lines: HANDOFF_TEXT.severalLines, screen_behind: HANDOFF_TEXT.unread }
         showHandoffNotice(sessionId, texts[result.reason] ?? HANDOFF_TEXT.kept)
     }

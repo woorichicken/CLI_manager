@@ -8,14 +8,14 @@ import { TerminalManager } from './terminal-manager'
 export const ID = 's'
 export const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
 export interface Question { q: string; options: string[] }
-interface Pane { questions?: Question[]; working?: boolean; draft?: string; echoMs?: number; slowEscape?: boolean }
+interface Pane { questions?: Question[]; working?: boolean; draft?: string; echoMs?: number; slowEscape?: boolean; losesEnter?: boolean }
 
 /** Claude Code 2.1.358 reads what comes this soon after a lone Escape as Alt+key; text marked as a paste it reads whole. */
 const ESCAPE_ALONE_MS = 60
 const RULE = '─'.repeat(118)
 
 /** One Claude Code pane that the Chat and an API caller use at once: the real services and screen copy over a drawn input box, turn and menus. */
-export async function twoSenders({ questions = [], working = false, draft = '', echoMs = 0, slowEscape = false }: Pane = {}) {
+export async function twoSenders({ questions = [], working = false, draft = '', echoMs = 0, slowEscape = false, losesEnter = false }: Pane = {}) {
     const events = new EventEmitter()
     const terminalEvents = new EventEmitter()
     const mirror = new TerminalMirror({ events, getSize: () => ({ cols: 120, rows: 40 }), hasTerminal: () => true } as never)
@@ -50,6 +50,7 @@ export async function twoSenders({ questions = [], working = false, draft = '', 
             else if (asked.options[Number(data) - 1]) pick(Number(data) - 1)
         } else if (data === '\x1b') pane.working = false
         else if (data === '\r') {
+            if (losesEnter) return true
             if (pane.draft) prompts.push(pane.draft)
             pane.draft = ''
         } else if (data === '\x15') pane.draft = ''
