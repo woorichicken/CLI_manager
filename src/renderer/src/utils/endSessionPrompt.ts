@@ -36,6 +36,15 @@ export function countHiddenBelow(relations: SessionRelation[], sessionId: string
 
 type EndingSession = Pick<TerminalSession, 'name' | 'remote' | 'fromOtherMac'> & { hostAway?: boolean }
 
+export const SHOW_CLOSED_HERE = 'Choose Show next to “removed here” in the sidebar to bring it back.'
+
+export function withClosedHereHint<T extends { message: string; detail?: string }>(prompt: T, sessions: readonly EndingSession[]): T {
+    if (!sessions.some(session => session.remote?.hostOwned || session.fromOtherMac)) return prompt
+    const hint = sessions.length === 1 ? SHOW_CLOSED_HERE
+        : 'Sessions from other Macs keep running. To bring them back, choose Show next to “removed here” in the sidebar.'
+    return prompt.detail ? { ...prompt, detail: `${prompt.detail}\n\n${hint}` } : { ...prompt, message: `${prompt.message} ${hint}` }
+}
+
 /** Where a session goes on after it is ended here: on the Mac that owns it, for the Mac that opened it, or in the person's own tmux. */
 export function runsOnAfterEnd({ remote, fromOtherMac }: Omit<EndingSession, 'name'>): string | null {
     if (fromOtherMac) return `for ${fromOtherMac.from}`

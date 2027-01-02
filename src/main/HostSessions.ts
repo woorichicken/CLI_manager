@@ -2,7 +2,7 @@ import { applySessionLabels, isSessionWorkRole } from '../shared/sessionLabels'
 import type { ApiSession } from './ControlApiService'
 import type { PtyDaemonTerminalInfo } from './ptyDaemon/protocol'
 import { remoteHostDestination, type RemoteHost } from '../shared/remoteHosts'
-import type { TerminalSession, Workspace } from '../shared/types'
+import type { ClosedHereSession, TerminalSession, Workspace } from '../shared/types'
 import { usablePath } from './phone/phoneFileAccess'
 import { openersToRelate } from './SessionRelations'
 import { AwaySessionPins } from './AwaySessionPins'
@@ -153,6 +153,8 @@ export interface HostSessionsDeps {
      * `host-sessions` feature); throws when it does not answer. Either way nothing is shown or closed for that host.
      */
     list(target: string): Promise<PtyDaemonTerminalInfo[] | null>
+    macOf?(target: string): string | undefined
+    listedNames?(host: HostSessionsHost): ReadonlyMap<string, string>
     /** The ids that Mac's app lists, as last read; null when it did not answer the last look. */
     listed?(host: HostSessionsHost): ReadonlySet<string> | null
     /**
@@ -177,6 +179,7 @@ export interface HostSessionsDeps {
     expireHostAiMarks?(): void
     /** How the look at a host's daemon went (decision 0030): it answered, it did not, or it cannot list (too old). */
     noteLook?(host: HostSessionsHost, look: 'ok' | 'down' | 'unsupported'): void
+    onLooked?(): void
     pollMs?: number
 }
 
@@ -187,13 +190,13 @@ export interface HostSessionsDeps {
  */
 export class HostSessions {
     private timer: ReturnType<typeof setInterval> | null = null
-    private ticking = false
+    private polling?: Promise<void>
     /** A look asked for while one was under way: run once more when it ends (it may have read the host before the change). */
     private again = false
     private readonly dropping = new Set<string>()
     private readonly related = new Set<string>()
     /** The host's own sessions that ran at the last look at each host; null when it did not answer. */
-    private readonly ran = new Map<string, ReadonlySet<string> | null>()
+    private readonly ran = new Map<string, ReadonlyMap<string, string> | null>()
 
     private readonly pins: AwaySessionPins
 
@@ -234,6 +237,7 @@ export class HostSessions {
 
     /** That host is in the list no more: what was closed here of it is forgotten, so a later entry for it shows all. That Mac's other names keep theirs. */
     forgetHost(target: string): void {
+        this.ran.delete(target)
         this.pins.forgetHost(target)
         const { dismissed, ended } = this.settings()
         if (dismissed[target] || ended[target]) this.save({ dismissed: withIds(dismissed, target, []), ended: withIds(ended, target, []) })
@@ -250,23 +254,75 @@ export class HostSessions {
      * included, without waiting for the next look. Of its Mac's names, whichever is looked at first shows it.
      */
     reveal(target: string, sessionId: string): void {
-        const { dismissed, ended } = this.settings()
         const names = this.namesOf(target) === null ? this.deps.hosts().map((host) => host.target) : this.lastNamesOf(target)
-        if (idsUnder(dismissed, names).includes(sessionId) || idsUnder(ended, names).includes(sessionId)) {
-            this.save({ dismissed: without(dismissed, names, sessionId), ended: without(ended, names, sessionId) })
-        }
+        this.clearDismissal(names, sessionId)
         void this.tick()
     }
 
-    async tick(): Promise<void> {
-        this.deps.expireHostAiMarks?.()
-        if (this.ticking) {
-            this.again = true
-            return
+    private clearDismissal(names: string[], sessionId: string): void {
+        const { dismissed, ended } = this.settings()
+        if (!idsUnder(dismissed, names).includes(sessionId) && !idsUnder(ended, names).includes(sessionId)) return
+        this.save({ dismissed: without(dismissed, names, sessionId), ended: without(ended, names, sessionId) })
+    }
+
+    runningClosed(): Array<ClosedHereSession & { target: string }> {
+        const { dismissed } = this.settings()
+        const rows = new Map<string, ClosedHereSession & { target: string }>()
+        for (const { target, name, hostId } of this.deps.hosts()) {
+            const live = this.ran.get(target)
+            if (!live || !dismissed[target]?.length) continue
+            const mac = this.deps.macOf?.(target) ?? hostId
+            const names = this.deps.listedNames?.({ target, name, hostId })
+            for (const id of dismissed[target]) {
+                if (!live.has(id) || rows.has(id)) continue
+                rows.set(id, { id, mac, name: names?.get(id) || live.get(id) || `Session on ${name}`, host: name, target })
+            }
         }
-        this.ticking = true
+        return [...rows.values()]
+    }
+
+    multipleOwners(id: string, known: string[]): boolean {
+        const macs = new Set(known)
+        const { dismissed } = this.settings()
+        for (const { target } of this.deps.hosts()) {
+            const mac = this.deps.macOf?.(target)
+            // one Mac under two names, neither known yet, must not count as two
+            if (mac && (this.ran.get(target)?.has(id) ?? dismissed[target]?.includes(id))) macs.add(mac)
+        }
+        return macs.size > 1
+    }
+
+    get incomplete(): boolean {
+        return this.deps.hosts().some(host => this.ran.get(host.target) === null)
+    }
+
+    unavailable(): string[] {
+        const { dismissed } = this.settings()
+        return this.deps.hosts().flatMap(({ target }) => this.ran.get(target) ? [] : dismissed[target] ?? [])
+    }
+
+    async restore(target: string, id: string): Promise<boolean> {
+        const names = this.lastNamesOf(target)
+        const hosts = this.deps.hosts().filter(host => names.includes(host.target))
+        await this.poll(hosts.sort((a, b) => Number(b.target === target) - Number(a.target === target)), id)
+        return this.sessions().some(s => s.id === id)
+    }
+
+    async tick(retry = true): Promise<void> {
+        this.deps.expireHostAiMarks?.()
+        if (this.polling && retry) this.again = true
+        return this.polling ??= this.poll(this.deps.hosts()).finally(() => {
+            this.polling = undefined
+            if (this.again) {
+                this.again = false
+                void this.tick()
+            }
+        })
+    }
+
+    private async poll(hosts: HostSessionsHost[], restore?: string): Promise<void> {
         try {
-            for (const host of this.deps.hosts()) {
+            for (const host of hosts) {
                 let down = false
                 const live = await this.deps.list(host.target).catch(() => {
                     down = true
@@ -277,37 +333,37 @@ export class HostSessions {
                 if (!isListed()) continue
                 this.deps.noteLook?.(host, down ? 'down' : live === null ? 'unsupported' : 'ok')
                 if (down) this.ran.set(host.target, null)
-                else this.ran.set(host.target, new Set((live ?? []).filter(isHostsOwn).map((t) => t.id)))
+                else this.ran.set(host.target, new Map((live ?? []).filter(isHostsOwn).map(t => [t.id, t.meta?.name ?? ''])))
                 if (live === null) continue
                 const sessions = this.sessions()
-                const plan = planHostSessions({ target: host.target, live, sessions, dismissed: this.noteClosed(host, live) })
-                for (const id of plan.drop) {
+                const dismissed = this.noteClosed(host, live)
+                if (restore && !dismissed.includes(restore)) return
+                const plan = planHostSessions({ target: host.target, live, sessions, dismissed: dismissed.filter(id => id !== restore) })
+                for (const id of restore ? [] : plan.drop) {
                     if (sessions.find(s => s.id === id)?.isPinned) this.pins.remember(id, this.lastNamesOf(host.target))
                     this.letGo(id)
                 }
                 for (const info of plan.adopt) {
                     if (!isListed()) break
                     // closed while the one before it opened
-                    if (this.isClosed(host.target, info.id)) continue
+                    if (restore ? restore !== info.id : this.isClosed(host.target, info.id)) continue
                     const isShown = await this.pins.restore(info.id, host.target, pinned => this.deps.open(info, host, pinned)).then(() => true, (error) => {
                         console.warn('[host-sessions] could not show', info.id, error)
                         return false
                     })
-                    if (isShown && !isListed()) this.letGo(info.id)
+                    if (restore && this.sessions().some(s => s.id === restore)) this.clearDismissal(this.lastNamesOf(host.target), restore)
+                    if (!restore && isShown && !isListed()) this.letGo(info.id)
                 }
                 if (!isListed()) continue
                 this.deps.bringRelationsBack?.()
                 this.relateOpeners(live.filter((t) => t.hostOwn && !t.meta?.from))
                 if (live.some(t => !t.exited)) this.deps.refreshMetadata?.(host)
+                if (restore) break
             }
         } catch (error) {
             console.warn('[host-sessions] look-around failed:', error)
         } finally {
-            this.ticking = false
-            if (this.again) {
-                this.again = false
-                void this.tick()
-            }
+            this.deps.onLooked?.()
         }
     }
 

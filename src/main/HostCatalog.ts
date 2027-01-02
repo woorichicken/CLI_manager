@@ -684,12 +684,25 @@ export class HostCatalog {
 
     /** The ids a listed host's app has in its list, as it last said; null when it did not answer the last look, or not with all of them. */
     listedIds(hostId: string): ReadonlySet<string> | null {
+        const rows = this.listedRows(hostId)
+        return rows && new Set(rows.map(row => row.id))
+    }
+
+    sessionMacs(id: string): string[] {
+        const macs = this.store.macIds().filter(mac => this.store.liveRows(mac).some(row => row.id === id))
+        for (const entry of this.entries.values()) {
+            if (entry.macId && entry.legacy?.sessions.some(row => row.id === id)) macs.push(entry.macId)
+        }
+        return macs
+    }
+
+    listedRows(hostId: string): readonly HostCatalogRow[] | null {
         const entry = this.entries.get(hostId)
         if (entry?.catalog !== 'ok' || this.now() - entry.catalogAt > HOST_CATALOG_STALE_MS) return null
-        if (entry.legacy) return new Set(entry.legacy.sessions.map((row) => row.id))
+        if (entry.legacy) return entry.legacy.sessions
         // its rows were dropped here (another entry for that Mac was removed, or a month without it) and are asked for again
         if (!entry.macId || entry.needFull || !this.store.mac(entry.macId)) return null
-        return new Set(this.store.liveRows(entry.macId).map((row) => row.id))
+        return this.store.liveRows(entry.macId)
     }
 
     /** CLI Manager there did not answer the last look. Its terminals may still run in its daemon; its jobs and lists need the app. */

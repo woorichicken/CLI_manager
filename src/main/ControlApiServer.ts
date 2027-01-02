@@ -773,6 +773,11 @@ export class ControlApiServer {
                 if (query.size || hasBody) throw new ControlApiError(400, 'bad_request', 'This call takes nothing else. GET /v1/group/macs/:mac/removal says what it would do.')
                 return service.removeFromMacGroup(params.mac, forwarded)
             }),
+            route('GET', '/v1/closed-here', () => ({ sessions: service.listClosedHere() })),
+            route('POST', '/v1/closed-here', ({ body }) => {
+                rejectUnknownFields(body, ['id', 'mac'], '/v1/closed-here')
+                return service.restoreClosedHere(body.id, body.mac)
+            }),
             route('GET', '/v1/sessions-from-other-macs', () => service.sessionsFromOtherMacs()),
             route('POST', '/v1/sessions-from-other-macs', ({ body }) => service.setSessionsFromOtherMacs(body)),
             route('GET', '/v1/settings', ({ forwarded }) => service.getSettings(forwarded)),

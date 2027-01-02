@@ -173,7 +173,7 @@ import { fileFormat } from './phone/phoneFiles'
 import { EndedSessions } from './EndedSessions'
 import { ENDED_SESSIONS_CHANNEL, SESSION_RESTORED_CHANNEL, UNDO_END_MS } from '../shared/endedSessions'
 import { workspacesInLoadOrder } from './workspaceLoadOrder'
-import { tellsParentWhenDone, tellsWhenMacStops, type SessionScreenStatusMessage, type ControlApiSessionEvent, type FeedbackRelayRequest, type NoticeDraft, type NoticeView } from '../shared/types'
+import { tellsParentWhenDone, tellsWhenMacStops, type ClosedHereSession, type ClosedHereResult, type SessionLinkTargets, type SessionScreenStatusMessage, type ControlApiSessionEvent, type FeedbackRelayRequest, type NoticeDraft, type NoticeView } from '../shared/types'
 import { net } from 'electron'
 import { DictationService } from './Dictation'
 import { DictationLog } from './DictationLog'
@@ -1124,6 +1124,7 @@ const remoteHostStore = new RemoteHostStore(store, (hosts) => {
     remoteControlApi.hostsChanged()
     controlApiService.expireHostAiMarks()
     hostCatalog.emit()
+    notifyClosedHere()
     if (sharedInbox && !sharedInbox.idle) showInbox()
     broadcast(MAC_GROUP_CHANNEL, null)
 })
@@ -1594,20 +1595,27 @@ const controlApiService: ControlApiService = new ControlApiService({
     memoStarred: (sessionId, stars) => broadcast('memo-starred', { sessionId, stars }),
     delegatedTo: (sessionId) => finishedSessions?.delegatedTo(sessionId) ?? [],
     delegatedToEnded: async (sessionId) => finishedSessions?.delegatedToEnded(sessionId, onlyShellLeftThere) ?? [],
+    closedHere: { list: listClosedHere, restore: restoreClosedHere },
     hasChatDraft: (sessionId) => chatDrafts.has(sessionId),
     chatMessagesLeft: (sessionId) => conversationService.messagesLeft(sessionId),
-    onSessionForgotten: (sessionId, handTo) => {
-        closedMemos.keep(sessionById(sessionId), workspaceNameOf(sessionId))
+    onSessionForgotten: (sessionId, handTo, source) => {
+        const session = sessionById(sessionId)
+        if (session?.remote?.hostOwned || session?.fromOtherMac) {
+            appLog.event('remote-session-removed', { session: sessionId, source })
+            if (source !== 'cleanup' && !handTo) sessionRelations.setAside(sessionId, allSessionIds())
+            queueMicrotask(notifyClosedHere)
+        }
+        closedMemos.keep(session, workspaceNameOf(sessionId))
         noteStarsOfClosing(sessionId)
         approvalAlerts.forget(sessionId)
         // still stored here: a bot's last conversation goes to its home for the next wake to resume
-        botService.noteSession(sessionById(sessionId))
+        botService.noteSession(session)
         browserService?.forgetSession(sessionId)
         remoteFiles.forget(sessionId)
         // Every way a session is ended passes here while it is still stored: stop its remote tmux session.
-        foreignSessions.noteForgotten(sessionById(sessionId))
-        if (!runningOn.has(sessionId)) hostSessions.noteForgotten(sessionById(sessionId))
-        const remote = sessionById(sessionId)?.remote
+        foreignSessions.noteForgotten(session)
+        if (!runningOn.has(sessionId)) hostSessions.noteForgotten(session)
+        const remote = session?.remote
         if (remote?.via === 'daemon') {
             // its pty is in the host's daemon (decision 0024): ended there, through its client
             const went = runningOn.has(sessionId) ? null : terminalManager.endRemoteSession(sessionId)
@@ -1648,7 +1656,7 @@ const endedSessions = new EndedSessions({
     close: (sessionId, listedIn) => {
         waitedInList.set(sessionId, listedIn)
         try {
-            controlApiService.closeSession(sessionId)
+            controlApiService.closeSession(sessionId, undefined, 'window')
         } finally {
             waitedInList.delete(sessionId)
         }
@@ -1674,6 +1682,7 @@ const endedSessions = new EndedSessions({
 // connected, and the ptys another Mac opened in it are shown here as sessions (same id), in «From other Macs».
 const foreignSessions = new ForeignSessions({
     store,
+    me: () => hostCatalog.me,
     list: () => ptyDaemon.list(),
     pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined,
     open: async (info, pinned) => {
@@ -1690,8 +1699,9 @@ const foreignSessions = new ForeignSessions({
             client: 'other-macs'
         })
     },
+    onLooked: notifyClosedHere,
     close: (sessionId) => {
-        controlApiService.closeSession(sessionId)
+        controlApiService.closeSession(sessionId, undefined, 'cleanup')
     },
     relateOpener: (openerId, sessionId) => {
         sessionRelations.recordOpenedElsewhere(openerId, sessionId, (store.get('workspaces') as Workspace[] | undefined) ?? [])
@@ -1709,9 +1719,11 @@ terminalManager.setForeignSessions((id) => Boolean(sessionById(id)?.fromOtherMac
 // shown here under the same id, in a session folder named after the host. Closing one here lets go of it.
 const hostSessions = new HostSessions({
     store,
+    macOf: target => hostCatalog.macRunning({ host: target }),
     hosts: () => hostSessionsHosts(remoteHostStore.list()),
     list: (target) => terminalManager.listRemoteDaemon(target),
     listed: (host) => hostCatalog.listedIds(host.hostId),
+    listedNames: host => new Map(hostCatalog.listedRows(host.hostId)?.map(row => [row.id, row.name])),
     namesOf: (target) => hostCatalog.namesOf(target),
     lastNamesOf: (target) => hostCatalog.lastNamesOf(target),
     refreshMetadata: (host) => void controlApiService.refreshHostMetadata(host.target),
@@ -1739,8 +1751,9 @@ const hostSessions = new HostSessions({
         const bot = remoteBots.botOf(host.target, info.id)
         if (bot) noteRemoteBotSession(host, bot, info.id)
     },
+    onLooked: notifyClosedHere,
     close: (sessionId) => {
-        controlApiService.closeSession(sessionId)
+        controlApiService.closeSession(sessionId, undefined, 'cleanup')
     },
     relateOpener: (openerId, sessionId) => {
         sessionRelations.recordOpenedElsewhere(openerId, sessionId, (store.get('workspaces') as Workspace[] | undefined) ?? [])
@@ -1919,7 +1932,7 @@ function dropGroupEntries(entries: Array<{ hostId: string; destination: string }
         runningOn.add(id)
         try {
             terminalManager.letGoOfRemote(id)
-            controlApiService.closeSession(id)
+            controlApiService.closeSession(id, undefined, 'cleanup')
         } catch (error) {
             console.warn(`[group] could not let go of session ${id}:`, error)
         } finally {
@@ -2067,8 +2080,66 @@ const sharedChecklists = new SharedChecklists({
     copies: () => hostCatalog.items('checklist').filter((entry) => !entry.own),
     hostName: (macId) => hostCatalog.hostsOf(macId)[0]?.name
 })
+
+function listClosedHere(): ClosedHereSession[] {
+    const removed = [...hostSessions.runningClosed(), ...foreignSessions.runningClosed()]
+    if (!removed.length) return []
+    const shown = allSessionIds()
+    const rows: ClosedHereSession[] = []
+    for (const { id, name, host, mac } of removed) {
+        if (shown.has(id) || endedSessions.holds(id)) continue
+        shown.add(id)
+        rows.push({ id, name, host, mac })
+    }
+    return rows
+}
+
+let lastClosedHere = '[]'
+function notifyClosedHere(): void {
+    const current = JSON.stringify(listClosedHere())
+    if (current === lastClosedHere) return
+    lastClosedHere = current
+    broadcast('closed-here-changed', null)
+}
+
+const restoringHere = new Map<string, Promise<ClosedHereResult>>()
+function restoreClosedHere(id: string): Promise<ClosedHereResult> {
+    const pending = restoringHere.get(id)
+    if (pending) return pending
+    const result = restoreRemoved(id).finally(() => restoringHere.delete(id))
+    restoringHere.set(id, result)
+    return result
+}
+
+async function restoreRemoved(id: string): Promise<ClosedHereResult> {
+    if (endedSessions.holds(id)) return 'waiting'
+    if (sessionById(id)) return true
+    const owners = hostCatalog.sessionMacs(id)
+    const foreign = foreignSessions.settings()
+    if (foreign.enabled && foreign.dismissed.includes(id)) owners.push(hostCatalog.me.id)
+    if (hostSessions.multipleOwners(id, owners)) return 'duplicate'
+    const row = hostSessions.runningClosed().find(s => s.id === id)
+    if (!row && !foreign.dismissed.includes(id)) return 'unavailable'
+    const opened = row ? showOwnerSession(row.mac, id, row.target) : foreignSessions.restore(id)
+    const ok = await opened.catch(() => false)
+    if (endedSessions.holds(id)) return 'waiting'
+    if (ok || sessionById(id)) return true
+    return listClosedHere().some(s => s.id === id) ? false : 'unavailable'
+}
+
+async function sessionLinkTargets(): Promise<SessionLinkTargets> {
+    await Promise.all([hostSessions.tick(false), foreignSessions.tick()])
+    const catalog = hostCatalog.state().hosts
+    const foreign = foreignSessions.settings()
+    const waiting = endedSessions.ids()
+    const ids = [...allSessionIds(), ...waiting, ...listClosedHere().map(row => row.id), ...hostSessions.unavailable(),
+        ...(foreign.enabled ? foreign.dismissed : []), ...catalog.flatMap(host => host.rows.map(row => row.id))]
+    return { ids, waiting, incomplete: hostSessions.incomplete || (foreign.enabled && foreignSessions.incomplete) || catalog.some(h => h.unreachable) }
+}
+
 /** A session of another Mac, by whichever of its names here it came: true once it is in the list. */
-async function showOwnerSession(macId: string, sessionId: string): Promise<boolean> {
+async function showOwnerSession(macId: string, sessionId: string, removedAt?: string): Promise<boolean> {
+    if (removedAt) return hostSessions.restore(removedAt, sessionId)
     if (hostCatalog.hostsOf(macId).some((host) => sessionById(sessionId)?.remote?.host === host.target)) return true
     const target = hostCatalog.hostOf(macId)
     return !!target && target.reachable && showHostSession(target.host, sessionId, REMOTE_BOT_SHOW_MS)
@@ -4202,6 +4273,9 @@ app.whenReady().then(async () => {
     })
 
     // Settings › Remote hosts «Sessions from other Macs» (decision 0024) — saved at once, like the host list.
+    ipcMain.handle('closed-here-list', listClosedHere)
+    ipcMain.handle('closed-here-restore', (_event, id: unknown) => typeof id === 'string' && restoreClosedHere(id))
+    ipcMain.handle('session-link-targets', sessionLinkTargets)
     ipcMain.handle('sessions-from-other-macs-get', () => foreignSessions.settings())
     ipcMain.handle('sessions-from-other-macs-set', (_e, enabled: unknown) => foreignSessions.setEnabled(enabled === true))
     ipcMain.handle('bot-webhooks-get', () => botWebhooks.view())
@@ -4938,7 +5012,7 @@ app.whenReady().then(async () => {
             // target from the store, and after the filter below it is gone — its tmux session would keep running.
             for (const session of storedWorkspaces().find(w => w.id === id)?.sessions ?? []) {
                 if (!session.remote && !session.fromOtherMac) terminalManager.killTerminal(session.id)
-                controlApiService.forgetSession(session.id)
+                controlApiService.forgetSession(session.id, 'cleanup')
             }
             store.set('workspaces', withoutWorkspace(storedWorkspaces(), id))
             checklists.forgetWorkspace(id)
@@ -4951,7 +5025,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('end-session-with-undo', (_, workspaceId: string, sessionId: string): boolean => {
         if (quitPhase !== 'ending') return endedSessions.end(workspaceId, sessionId)
         // Nobody will be there to undo it, and the window may be gone before its own steps are done: all of it, now.
-        controlApiService.closeSession(sessionId)
+        controlApiService.closeSession(sessionId, undefined, 'window')
         return true
     })
     ipcMain.handle('undo-session-end', (_, sessionId: string): boolean => endedSessions.undo(sessionId))
@@ -7536,7 +7610,7 @@ app.whenReady().then(async () => {
                 const { name, state } = controlApiService.getSession(id)
                 const session = sessionById(id)
                 const runsOn = state !== 'exited' && !!session && runsOnAfterEnd(session) !== null
-                controlApiService.closeSession(id)
+                controlApiService.closeSession(id, undefined, 'phone')
                 // the Mac's trace of it: a line at the bottom of the sidebar (PHONE_ENDED_SESSION_CHANNEL)
                 broadcast(PHONE_ENDED_SESSION_CHANNEL, { sessionId: id, name, by, ...(runsOn ? { runsOn } : {}) })
                 return true

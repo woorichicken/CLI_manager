@@ -56,6 +56,8 @@ import {
     ChecklistAnswerWake,
     ChecklistAssignee,
     ChecklistItem,
+    ClosedHereResult,
+    ClosedHereSession,
     InboxRequest,
     LoopProject, LoopState,
     UsageSnapshot,
@@ -851,6 +853,8 @@ export interface ApiBrowserTab {
 /** `entries`: this Mac's Remote hosts entries for it, as they were. `effects`: what goes, in words. */
 export type ApiGroupRemoval = GroupRemovePlan & { entries: ApiRemoteHost[]; effects: string[] }
 
+export type SessionRemovalSource = 'window' | 'api' | 'cleanup' | 'phone'
+
 export interface ControlApiDeps {
     /** The in-app Browser (decision 0026); absent in builds without it. */
     browser?: () => BrowserService | null
@@ -894,7 +898,7 @@ export interface ControlApiDeps {
     /** Asks the Mac that owns something to change it, once. */
     askOwner?: (macId: string, request: OwnerRequest) => Promise<OwnerCallResult>
     conversations?: () => AgentConversations
-    onSessionForgotten?: (sessionId: string, handTo?: string) => void
+    onSessionForgotten?: (sessionId: string, handTo: string | undefined, source: SessionRemovalSource) => void
     /** The sessions whose result it waits for (decision 0037), and those of them whose agent certainly ended before it. */
     delegatedTo?: (sessionId: string) => string[]
     delegatedToEnded?: (sessionId: string) => Promise<string[]>
@@ -945,6 +949,7 @@ export interface ControlApiDeps {
     sizes?: () => SizeHandover
     /** This Mac's «Sessions from other Macs» switch (decision 0024). */
     sessionsFromOtherMacs?: { get(): { enabled: boolean }; set(enabled: boolean): { enabled: boolean } }
+    closedHere?: { list(): ClosedHereSession[]; restore(id: string): Promise<ClosedHereResult> }
     /** Settings › Agents «Claude account on this Mac» (decision 0021): a name, never a token. */
     localClaudeAccount?: { view(): LocalClaudeAccountView; set(input: unknown): { ok: true; view: LocalClaudeAccountView } | { ok: false } }
     remoteClaudeAccount?: (choice: RemoteHostClaudeAccount | undefined) => Promise<RemoteClaudeAccount | undefined>
@@ -3932,7 +3937,7 @@ export class ControlApiService {
         refuseOverChat()
     }
 
-    closeSession(sessionId: string, handTo?: string): { handedOver: number; detached?: true } {
+    closeSession(sessionId: string, handTo?: string, source: SessionRemovalSource = 'api'): { handedOver: number; detached?: true } {
         const { workspace, session } = this.requireSession(sessionId)
         const detached = session.fromOtherMac || session.remote?.hostOwned ||
             (session.remote?.tmux?.socket === 'default' && this.deps.remoteConnection?.(sessionId)?.state === 'connected')
@@ -3945,7 +3950,7 @@ export class ControlApiService {
         this.deps.terminals.killTerminal(sessionId)
         this.deps.mirror.detach(sessionId)
         this.hostFileFolders.delete(sessionId)
-        this.deps.onSessionForgotten?.(sessionId, handTo)
+        this.deps.onSessionForgotten?.(sessionId, handTo, source)
         this.deps.terminals.forgetSession(sessionId)
         this.lastEscapeAt.delete(sessionId)
         this.commandAt.delete(sessionId)
@@ -4210,6 +4215,29 @@ export class ControlApiService {
     private meAndMembers({ me, macs }: Pick<MacGroupView, 'me' | 'macs'>): Parameters<typeof groupMac>[1] {
         const hosts = this.deps.remoteHosts?.() ?? []
         return [me, ...(macs ?? []).map(({ id, name, hostIds }) => ({ id, name, hostIds, otherNames: hosts.filter((host) => hostIds.includes(host.id)).map((host) => host.name) }))]
+    }
+
+    listClosedHere(): ClosedHereSession[] {
+        return this.closedHere().list().map(({ id, name, host, mac }) => ({ id, name, host, mac }))
+    }
+
+    async restoreClosedHere(id: unknown, mac?: unknown): Promise<{ ok: true }> {
+        if (typeof id !== 'string' || !id.trim()) throw new ControlApiError(400, 'bad_request', 'Send the full session id.')
+        if (mac !== undefined && (typeof mac !== 'string' || !mac.trim())) throw new ControlApiError(400, 'bad_request', 'Use the mac value from the removed sessions list or omit it.')
+        const removed = this.closedHere()
+        if (!removed.list().some(row => row.id === id && (mac === undefined || row.mac === mac))) {
+            throw new ControlApiError(404, 'not_found', 'No matching session is listed as removed. Check the list again.')
+        }
+        const result = await removed.restore(id)
+        if (result === 'duplicate') throw new ControlApiError(409, 'duplicate_session_id', 'More than one Mac has this session id')
+        if (result === 'waiting') throw new ControlApiError(409, 'undo_pending', 'The session is waiting to close. Choose Undo in the app to keep it.')
+        if (result !== true) throw new ControlApiError(409, 'session_unavailable', 'The session could not be restored. Check the list again.')
+        return { ok: true }
+    }
+
+    private closedHere(): NonNullable<ControlApiDeps['closedHere']> {
+        if (!this.deps.closedHere) throw new ControlApiError(503, 'unavailable', 'Restoring removed sessions is unavailable.')
+        return this.deps.closedHere
     }
 
     sessionsFromOtherMacs(): { enabled: boolean } {
@@ -5315,11 +5343,11 @@ export class ControlApiService {
         return false
     }
 
-    forgetSession(sessionId: string): void {
+    forgetSession(sessionId: string, source: SessionRemovalSource = 'window'): void {
         this.endControlGeneration(sessionId)
         this.deps.mirror.detach(sessionId)
         this.hostFileFolders.delete(sessionId)
-        this.deps.onSessionForgotten?.(sessionId)
+        this.deps.onSessionForgotten?.(sessionId, undefined, source)
         this.deps.terminals.forgetSession(sessionId)
         this.lastEscapeAt.delete(sessionId)
         this.commandAt.delete(sessionId)

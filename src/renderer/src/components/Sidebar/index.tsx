@@ -29,7 +29,7 @@ import { SIDEBAR_SEARCH_REQUEST_EVENT, takeSidebarSearchRequest } from '../../ut
 import { SIDEBAR_VIEW_REQUEST_EVENT, takeSidebarViewRequest } from '../../utils/sidebarViewRequest'
 import { useBots } from '../../hooks/useBots'
 import { withHostAway } from '../../hooks/useRemoteSessionStates'
-import { terminateAllPrompt } from '../../utils/endSessionPrompt'
+import { terminateAllPrompt, withClosedHereHint } from '../../utils/endSessionPrompt'
 import { botHomePaths, botPlaceOf, inBotHome, isBotHomeWorkspace } from '../../utils/bots'
 import { sidebarLeads } from '../../utils/sidebarLeads'
 import { SidebarBots } from './SidebarBots'
@@ -50,7 +50,7 @@ import { SidebarStatusSummary, type StatusFilter } from './SidebarStatusSummary'
 import { useScreenStatusCounts, useScreenStatusOptions, useSessionIdsInState } from '../../hooks/useSessionScreenStatus'
 import type { SidebarView } from './SidebarViewMenu'
 import { SidebarThreads } from './SidebarThreads'
-import { SidebarHiddenSessions } from './SidebarHiddenSessions'
+import { SidebarClosedHere, SidebarHiddenSessions } from './SidebarHiddenSessions'
 import { hiddenSessionGroups } from '../../utils/hiddenSessions'
 import { useThreadsView } from './useThreadsView'
 import { SidebarStarred } from './SidebarStarred'
@@ -192,6 +192,7 @@ interface SidebarProps {
     /** The session menu's Hide / Show again for this session (6781dcc3). */
     sessionHideItem?: (session: TerminalSession) => SessionHideItem
     onShowHiddenSessions?: (sessionIds: string[]) => void
+    onShowClosedHere: (id: string) => void
     /** Sets a session's role and/or tags (decision 0015); resolves false when refused. */
     onSetSessionLabels: (sessionId: string, change: { role?: SessionWorkRole | null; tags?: string[] }) => Promise<boolean>
     folders: WorkspaceFolder[]
@@ -271,6 +272,7 @@ export function Sidebar({
     onToggleSessionPin,
     sessionHideItem,
     onShowHiddenSessions,
+    onShowClosedHere,
     onSetSessionLabels,
     folders,
     onCreateFolder,
@@ -1263,7 +1265,7 @@ export function Sidebar({
                             const hidden = workspace.sessions.some(s => s.putAway && !s.remote?.hostOwned && !s.fromOtherMac)
 
                             if (hasRunning || hidden) {
-                                const { title, message } = terminateAllPrompt(workspace.sessions.map(withHostAway), hasRunning)
+                                const { title, message } = withClosedHereHint(terminateAllPrompt(workspace.sessions.map(withHostAway), hasRunning), workspace.sessions)
                                 const confirmed = await showConfirm(title, message)
                                 if (!confirmed) return
                             }
@@ -1738,6 +1740,7 @@ export function Sidebar({
                         )}
                         {!threadsView.threadsOpen && !sessionForest && <SidebarHostCatalog hosts={listedHosts} fontSize={fontSize} />}
                         {!threadsView.threadsOpen && hiddenSessionsLine}
+                        <SidebarClosedHere onShow={onShowClosedHere} />
                     </div>
                     {onShowSessions && (
                         <SessionSelectionBar
@@ -2022,6 +2025,7 @@ export function Sidebar({
                     </Reorder.Group>
                     <SidebarHostCatalog hosts={otherHosts} fontSize={fontSize} />
                     {hiddenSessionsLine}
+                    <SidebarClosedHere onShow={onShowClosedHere} />
                 </div>
                 )}
 

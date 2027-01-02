@@ -2,7 +2,7 @@ import { test, expect, type Locator } from '@playwright/test'
 import fs from 'fs'
 import path from 'path'
 import { withHostAway } from '../../src/renderer/src/hooks/useRemoteSessionStates'
-import { terminateAllPrompt } from '../../src/renderer/src/utils/endSessionPrompt'
+import { terminateAllPrompt, withClosedHereHint } from '../../src/renderer/src/utils/endSessionPrompt'
 import { openComponentPage, type ComponentPage } from './fixtures/component-page'
 
 /**
@@ -141,6 +141,7 @@ test('T2108 Terminate All excludes hidden sessions that only detach from this wi
     const questions: string[] = []
     const given = {
         terminateAllPrompt,
+        withClosedHereHint,
         withHostAway,
         workspace: { sessions },
         window: { api: { hasRunningProcess: async () => false } },
@@ -154,7 +155,7 @@ test('T2108 Terminate All excludes hidden sessions that only detach from this wi
     expect(removed).toEqual([peer.id])
     sessions.push({ id: 'foreign', putAway: 'foreign', fromOtherMac: { from: 'peer' } }, { id: 'local', putAway: 'local' })
     await terminate()
-    expect(questions).toEqual([`${ASK} 1 of them is hidden. 2 of them leave the list and are not stopped.`])
+    expect(questions).toEqual([`${ASK} 1 of them is hidden. 2 of them leave the list and are not stopped. Sessions from other Macs keep running. To bring them back, choose Show next to “removed here” in the sidebar.`])
     sessions.splice(0, sessions.length, { id: 'tmux', putAway: 'tmux', remote: { host: 'studio', tmux: { socket: 'default', name: 'main' } } }, { id: 'shell' })
     await terminate()
     expect(questions.at(-1)).toBe(`${ASK} 1 of them is hidden. 1 of them leaves the list and is not stopped.`)
