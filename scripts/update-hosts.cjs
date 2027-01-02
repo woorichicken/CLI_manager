@@ -27,15 +27,18 @@
  *                in. The terminal daemon outlives updates, so it usually runs from an old folder while
  *                `ps` still prints /Applications — that is why lsof is asked, not the path names. Only
  *                real folders named <x.y.z>-<stamp>, older than this update and holding nothing but an
- *                update's own files are candidates; one that still holds a DMG or an app waiting to go
- *                in stays, because another Mac may be preparing that update.
- *                Nothing is removed when lsof fails, when it does not list the folder this step itself
- *                holds open, or when a daemon is alive and lsof does not show the file it runs (by
- *                inode: lsof keeps printing the old path of a deleted file). A daemon seen running
- *                somewhere else holds nothing back. Whatever cannot be told is kept, and whatever this
- *                step does, the update stays a success.
+ *                update's own files are candidates, and only when that update finished: the app it
+ *                replaced is in old/ and no DMG or app still waits to go in. Otherwise another Mac may
+ *                be preparing it, and it stays.
+ *                A look cannot be trusted when lsof fails, when it does not list the folder this step
+ *                itself holds open, or when a daemon is alive and lsof does not show the file it runs
+ *                (by inode: lsof keeps printing the old path of a deleted file). If that is so at the
+ *                first look, nothing is removed. The look is taken again for each folder; if it is so
+ *                then, that folder stays and the ones already removed stay removed. A daemon seen
+ *                running somewhere else holds nothing back. Whatever this step does, the update stays
+ *                a success.
  *                Not seen: a file another user of that Mac has open, and one opened in the moment
- *                between the last look (taken again for each folder) and its removal.
+ *                between a folder's last look and its removal.
  *
  * Sessions survive only when the host keeps them in the daemon and the new app speaks the daemon's
  * protocol. So the script stops — and asks a person — when keepSessionsAcrossRestarts is off, when
@@ -111,7 +114,7 @@ const TIDY_KEPT = {
     current: 'the copy to go back to',
     open: 'open in pid',
     newer: 'not older than this update',
-    staged: 'holds an app or a DMG still to be put in, so another update may be under way',
+    staged: 'not the folder of a finished update, so one may still be under way',
     extra: 'holds something an update does not put there',
     unsure: 'could not tell whether it is in use',
     other: 'not an update folder',
@@ -343,7 +346,7 @@ function tidyScript({ dir }) {
         'keep() { say "kept=$1 $2"; }',
         'folder() { [ -d "$1" ] && [ ! -L "$1" ]; }',
         `say ${SENTINEL}`,
-        'folder "$R" && cd "$R" && R=$(pwd -P) && exec 9<. || fail folder',
+        'folder "$R" && cd "$R" && folder "$R" && [ "$R" -ef . ] && R=$(pwd -P) && exec 9<. || fail folder',
         'case "$R" in */app-updates) ;; *) fail folder ;; esac',
         'folder "./$DIR" && folder "./$DIR/old" && folder "./$DIR/old/$APP" || fail rollback',
         '',
@@ -351,34 +354,33 @@ function tidyScript({ dir }) {
         'look() {',
         // the UTF-8 locale keeps lsof from escaping the letters of a home such as /Users/정
         `  Q=$({ LC_ALL=en_US.UTF-8 /usr/sbin/lsof -nP -w -u "$(id -u)" -F pfin 2>/dev/null; echo "status $?"; } | SELF=$$ DAEMONS="$DAEMONS" ROOT="$R" BIN="$BIN" LC_ALL=C awk 'BEGIN { root = ENVIRON["ROOT"]; bin = ENVIRON["BIN"] }`,
-        `${LSOF_READER}')`,
-        '  has "status 0" && has control',
+        `${LSOF_READER}') && has "status 0" && has control`,
         '}',
         'has() { say "$Q" | grep -Fqx -- "$1"; }',
         'runs() { say "$Q" | grep "^exe $1 " | { while read -r _ _ ino exe; do [ "$(/usr/bin/stat -f %i "$exe" 2>/dev/null)" = "$ino" ] && exit 0; done; exit 1; }; }',
-        `gone() { [ "$(ps -axww -o pid=,args= | SELF=$$ P="$1" awk '$1 == ENVIRON["SELF"] { self = 1 } $1 == ENVIRON["P"] { alive = 1 } END { if (self && !alive) print "gone" }')" = gone ]; }`,
+        `gone() { now=$(ps -axww -o pid=,args=) && word=$(say "$now" | SELF=$$ P="$1" awk '$1 == ENVIRON["SELF"] { self = 1 } $1 == ENVIRON["P"] { alive = 1 } END { if (self && !alive) print "gone" }') && [ "$word" = gone ]; }`,
         '',
         'P=',
         'if [ -e "$I" ]; then P=$(plutil -extract pid raw -o - "$I" 2>/dev/null) || fail daemon; case "$P" in ""|*[!0-9]*) fail daemon ;; esac; fi',
         'L=$(ps -axww -o pid=,args=) || fail ps',
-        `DAEMONS=$(say "$L" | SELF=$$ P="$P" BIN="$BIN" awk '${DAEMON_READER}')`,
+        `DAEMONS=$(say "$L" | SELF=$$ P="$P" BIN="$BIN" awk '${DAEMON_READER}') || fail ps`,
         'case "$DAEMONS" in "daemons "*) DAEMONS=${DAEMONS#daemons} ;; *) fail ps ;; esac',
+        'daemons() { for d in $DAEMONS; do runs "$d" || gone "$d" || return 1; done; }',
         'look || fail lsof',
-        'for d in $DAEMONS; do runs "$d" || gone "$d" || fail daemon; done',
+        'daemons || fail daemon',
         '',
         'update() { case "$1" in *[!0-9T.-]*) return 1 ;; esac; say "$1" | grep -Eq "^[0-9]+\\.[0-9]+\\.[0-9]+-[0-9]{8}T[0-9]{6}$"; }',
         'empty() { if [ -e "$1" ] || [ -L "$1" ]; then folder "$1" && inside=$(ls -A "$1") && [ -z "$inside" ]; fi; }',
-        'ours() { extra=$(cd "./$1" && find . -mindepth 1 -maxdepth 2 ! \\( -type f -name .DS_Store \\) ! \\( -type d \\( -path ./old -o -path ./new -o -path ./mnt -o -path "./old/$APP" -o -path "./rejected-$APP" \\) \\) ! -path "./rejected-$APP/*") && [ -z "$extra" ]; }',
+        'ours() { extra=$(cd "./$1" && find . -mindepth 1 -maxdepth 2 ! \\( -type f -name .DS_Store \\) ! \\( -type d \\( -path ./old -o -path ./new -o -path ./mnt -o -path "./old/$APP" \\) \\)) && [ -z "$extra" ]; }',
         `holder() { say "$Q" | awk -v n="$1" '$1 == "open" && $2 == n { pid = $3 } END { print (pid == "" ? "free" : "open " pid) }'; }`,
         'for f in ./*; do',
         '  n=${f#./}',
-        '  if ! folder "$f" || ! update "$n"; then keep "$(printf %s "$n" | LC_ALL=C tr -c "A-Za-z0-9._-" "?")" other; continue; fi',
+        '  if ! folder "$f" || ! update "$n"; then keep "$(printf %s "$n" | LC_ALL=C tr -c "A-Za-z0-9.-" "?")" other; continue; fi',
         '  [ "$n" != "$DIR" ] || { keep "$n" current; continue; }',
         '  [ "${n##*-}" \\< "${DIR##*-}" ] || { keep "$n" newer; continue; }',
-        '  [ ! -e "$f/app.dmg" ] && empty "$f/new" && empty "$f/mnt" || { keep "$n" staged; continue; }',
+        '  folder "$f/old" && folder "$f/old/$APP" && [ ! -e "$f/app.dmg" ] && empty "$f/new" && empty "$f/mnt" || { keep "$n" staged; continue; }',
         '  ours "$n" || { keep "$n" extra; continue; }',
-        '  look || { keep "$n" unsure; continue; }',
-        '  who=$(holder "$n")',
+        '  look && daemons && who=$(holder "$n") || { keep "$n" unsure; continue; }',
         '  case "$who" in free) ;; "open "*) keep "$n" "$who"; continue ;; *) keep "$n" unsure; continue ;; esac',
         '  rm -rf "$f" 2>/dev/null',
         '  if [ -e "$f" ] || [ -L "$f" ]; then keep "$n" failed; else say "removed=$n"; fi',
@@ -480,8 +482,10 @@ async function probe(deps, destination) {
 }
 
 /** The tidy step's answer in words, or null when it is not whole and so proves nothing. */
-function tidyWords(report, dir) {
-    if (report?.end !== '1') return null
+function tidyWords(stdout, dir) {
+    const report = parseReport(stdout)
+    const lines = String(stdout).split('\n')
+    if (!report || lines.findIndex((line) => line.startsWith('end=')) !== lines.length - 2 || !stdout.endsWith('\nend=1\n')) return null
     const removed = report.removed ?? []
     if (report.error) return TIDY_ERRORS[report.error] && !removed.length ? `nothing removed: ${TIDY_ERRORS[report.error]}` : null
     const kept = (report.kept ?? []).map((line) => /^(\S+) ([a-z]+)(?: (\d+))?$/.exec(line))
@@ -489,7 +493,8 @@ function tidyWords(report, dir) {
         removed.every((name) => TIDY_FOLDER_RE.test(name) && name !== dir) &&
         kept.every((k) => k && TIDY_KEPT[k[2]] && (k[2] === 'open') === Boolean(k[3]) && (k[2] === 'other' || TIDY_FOLDER_RE.test(k[1]))) &&
         kept.some((k) => k[1] === dir && k[2] === 'current')
-    if (!whole) return null
+    const folders = [...removed, ...kept.map((k) => k?.[1])].filter((name) => TIDY_FOLDER_RE.test(name))
+    if (!whole || new Set(folders).size !== folders.length) return null
     const stayed = kept.map(([, name, why, pid]) => `${name} (${TIDY_KEPT[why]}${pid ? ` ${pid}` : ''})`)
     return `${removed.length ? `removed ${removed.length} (${removed.join(', ')})` : 'none to remove'} · kept ${stayed.join(', ')}`
 }
@@ -498,7 +503,7 @@ function tidyWords(report, dir) {
 function tidyHost(deps, destination, dir) {
     try {
         const result = deps.ssh(destination, tidyScript({ dir }), TIDY_TIMEOUT_MS)
-        return (result.status === 0 && tidyWords(parseReport(result.stdout), dir)) || TIDY_CUT
+        return (result.status === 0 && tidyWords(result.stdout, dir)) || TIDY_CUT
     } catch {
         return TIDY_CUT
     }
