@@ -155,6 +155,7 @@ test.describe('T310 the Loop tab', () => {
         await page.locator(`[data-session-item="${SESSION}"]`).click()
         await expect.poll(() => loopActive(ctx!)).toBe(false)
         await expect(page.locator('[data-page-tab="app:loop"]')).toHaveCount(1)
+        await expect(page.locator(`[data-session-tab="${SESSION}"]`)).toHaveCount(1)
 
         // --- «Promote to Loop» opens the tab (it opened the window) -------------------------------------------
         await page.locator('[data-page-tab-close="app:loop"]').click({ force: true })
