@@ -21,7 +21,10 @@ for (const first of ['card', 'keys'] as const) {
             ])
             expect(['Green', 'Blue'], `${gap} ms`).toContain(it.chosen[0])
             if (it.chosen[0] === 'Green') expect(card, `${gap} ms`).toBe('answered')
-            else expect([card, keys, it.keys.filter((key) => key.from === 'chat').length], `${gap} ms`).toEqual(['prompt_changed', 'sent', 0])
+            else {
+                expect(['prompt_changed', 'not_answerable'], `${gap} ms`).toContain(card)
+                expect([keys, it.keys.filter((key) => key.from === 'chat').length], `${gap} ms`).toEqual(['sent', 0])
+            }
         }))
     })
 }
@@ -68,6 +71,16 @@ test('T2267 keys sent before a card whose answer was refused answer the question
     const keys = it.lead({ keys: BLUE })
     expect(await press(9)).toBe('bad_answer')
     expect([await keys, it.chosen]).toEqual(['sent', ['Blue']])
+})
+
+test('T2267 a card pressed while keys go in says so, and not that its question changed', async () => {
+    const it = await twoSenders({ questions: [COLOUR] })
+    const { signature } = (await it.chat.getConversation(ID)).prompt!
+    const keys = it.lead({ keys: ['up', 'up', 'enter'] })
+    await it.wrote('api')
+    const refused = await it.chat.answerPrompt(ID, { signature, optionIndex: GREEN })
+    expect(refused).toMatchObject({ status: 'rejected', reason: 'not_answerable', message: expect.stringContaining('pressing keys') })
+    expect([await keys, it.chosen]).toEqual(['sent', ['Red']])
 })
 
 test('T2267 words on their way in do not hold a card back', async () => {

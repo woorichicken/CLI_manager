@@ -161,6 +161,7 @@ const SCREEN_BEHIND = {
     message: "This app's copy of the screen has not caught up with the terminal, so nothing was typed. Open the Terminal and go on there; your message stays here."
 } as const satisfies ChatSendResult
 const NOT_ANSWERED_BEHIND = "This app's copy of the screen has not caught up with the terminal, so this question may not be the one there now. Open the Terminal and answer it there."
+const KEYS_GOING_IN = 'Another program is pressing keys on this question, so your answer was not sent — look at it again before answering.'
 const ANSWER_CUT_SHORT = "Part of this answer went to the terminal, then this app's copy of the screen stopped following it, so the rest was not sent. Open the Terminal and finish the answer there."
 const TERMINAL_REPLACED = "This session's terminal was replaced by a new one, so nothing more was typed. Look at it again."
 const WAITS_IN_NEW_TERMINAL = "This session's terminal was replaced by a new one. The message waits for the agent there."
@@ -1893,11 +1894,13 @@ export class ConversationService {
         const driven = drivenAgentOf(this.deps.session(sessionId))
         const current = readsOnly(agentOf(this.deps.session(sessionId))) ? null : this.promptOn(sessionId, this.deps.mirror.screen(sessionId), driven ?? 'claude')
         const alreadyAnswered = current !== null && this.stillAnswered(sessionId, current)
-        if (!current || current.signature !== answer.signature || alreadyAnswered || this.deps.typing?.get(sessionId) === 'keys') {
+        const hasChanged = !current || current.signature !== answer.signature || alreadyAnswered
+        if (hasChanged || this.deps.typing?.get(sessionId) === 'keys') {
             const entry = this.entry(sessionId)
             await this.refreshScreen(sessionId, entry, true)
             this.bump(sessionId, entry)
             this.dropIfIdle(sessionId, entry)
+            if (!hasChanged) return { status: 'rejected', reason: 'not_answerable', message: KEYS_GOING_IN }
             return { status: 'rejected', reason: 'prompt_changed', message: 'The question on screen changed. Look at it again before answering.' }
         }
         if (!current.answerable) return { status: 'rejected', reason: 'not_answerable', message: 'Answer this question in the terminal.' }
