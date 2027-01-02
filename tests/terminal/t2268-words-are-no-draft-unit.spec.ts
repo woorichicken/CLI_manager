@@ -53,7 +53,7 @@ test('T2268 what the person adds to words on their way in goes to the Chat with 
     expect(it.prompts).toEqual([])
 })
 
-for (const [text, own] of [['한글로 답해 줘', '하'], [WORDS, 'please']]) test(`T2268 the person clears words on their way in and writes «${own}», which those began with too: it goes to the Chat`, async () => {
+for (const [text, own] of [['한글로 답해 줘', '하'], [WORDS, 'please'], [WORDS, WORDS], ['ship to prod', 'shiptoprod']]) test(`T2268 the person clears «${text}» on its way in and writes «${own}»: that goes to the Chat`, async () => {
     const it = await twoSenders()
     const sent = it.lead({ text })
     await it.wrote('api')
@@ -75,7 +75,7 @@ test('T2268 a pasted prompt that Stop brings back is not taken for one short lin
     expect(it.prompts).toEqual([WORDS])
 })
 
-for (const [shown, text] of [[WORDS.slice(0, 12), WORDS], ['[Pasted text #1 +3 lines]', 'one\ntwo\nthree\nfour'], ['[Pasted text #1]', 'x'.repeat(801)], ['하', '한글로 답해 줘']]) test(`T2268 words on their way in that the box shows as «${shown}» are no draft`, async () => {
+for (const [shown, text] of [[WORDS.slice(0, 12), WORDS], ['[Pasted text #1 +3 lines]', 'one\ntwo\nthree\nfour'], ['[Pasted text #1 +1 lines]', 'one\rtwo'], ['[Pasted text #1]', 'x'.repeat(801)], ['하', '한글로 답해 줘']]) test(`T2268 words on their way in that the box shows as «${shown}» are no draft`, async () => {
     const it = await twoSenders()
     const sent = it.lead({ text })
     await it.wrote('api')

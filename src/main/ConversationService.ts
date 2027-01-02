@@ -2715,11 +2715,10 @@ function holdsReturnedPrompt(box: { typed: string; typedWithCuts?: string; clipp
 
 /** The box holds nothing but words that are going in: all of them or, while the person types nothing, half drawn or folded. */
 function holdsOnlyGoingIn(box: Omit<InputBox, 'suggestion'>, { words, isUntouched }: WordsGoingIn): boolean {
-    if (box.clipped) return false
+    if (box.clipped || !isUntouched()) return false
     const [shown, going] = [box.typed, words].map((text) => text.normalize('NFD').replace(/\s/g, ''))
-    if (shown === going && !box.hiddenAbove) return true
-    const isFoldable = words.includes('\n') || words.length > LONGEST_UNFOLDED
-    return isUntouched() && (going.startsWith(shown) || showsTailOf(box, words) || (isFoldable && ONE_PASTE_PLACEHOLDER.test(box.typed.trim())))
+    const isFoldable = /[\r\n]/.test(words) || words.length > LONGEST_UNFOLDED
+    return going.startsWith(shown) || showsTailOf(box, words) || (isFoldable && ONE_PASTE_PLACEHOLDER.test(box.typed.trim()))
 }
 
 /** The conversation a draft was meant for is still the session's: an id found meanwhile (none stored yet) is the same one. */
