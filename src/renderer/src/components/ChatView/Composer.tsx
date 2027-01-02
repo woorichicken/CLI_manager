@@ -738,7 +738,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 updateAttachments(sessionId, () => taken.attachments)
             } else if (taken) {
                 // the box holds what was typed since: both stay, the refused words first (the log counts them discarded)
-                setMessage(joinMessages(withQuotes(takenQuotes, taken.text), boxMessage(), '\n\n'))
+                returnToDraft(sessionId, withQuotes(takenQuotes, taken.text), target ?? undefined, '\n\n')
                 updateAttachments(sessionId, (current) => [...taken.attachments, ...current])
             } else if (takenQuotes.reply || takenQuotes.comment) {
                 showQuotes(quotesUnder(quotesRef.current, takenQuotes))

@@ -126,9 +126,14 @@ export function commentInDraft(sessionId: string, comment: FileComment): void {
     replaceDraft(sessionId, withQuotes({ reply, comment }, words))
 }
 
+/** No conversation has this id, so a draft with words for two of them asks before it goes to either. */
+const SEVERAL_TARGETS = 'several'
+
 /** Words that did not leave go back, before what was written meanwhile — into the box on screen too, if there is one. */
-export function returnToDraft(sessionId: string, text: string, target?: string): void {
-    replaceDraft(sessionId, joinMessages(text, readDraft(sessionId)), target)
+export function returnToDraft(sessionId: string, text: string, target?: string, gap?: string): void {
+    const since = readDraftTarget(sessionId)
+    if (target && since && since !== target) targets[sessionId] = SEVERAL_TARGETS
+    replaceDraft(sessionId, joinMessages(text, readDraft(sessionId), gap), target)
 }
 
 /**
