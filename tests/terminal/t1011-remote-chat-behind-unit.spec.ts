@@ -28,7 +28,7 @@ async function saysBehind(remote: RemoteTranscripts, id: string, ms: number): Pr
 
 test('T1011 a long backlog counts after some seconds and stops counting once it is brought', async () => {
     test.setTimeout(60_000)
-    const host = slowHost(1, 16 * MB, true)
+    const host = slowHost(1, 15 * MB, true)
     const remote = host.start(host.ids[0])
     try {
         host.speed({ bytesPerSecond: MB })

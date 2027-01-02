@@ -8,7 +8,7 @@ import { removeFolder } from './fixtures/remove-folder'
 import { slowHost } from './fixtures/slow-host'
 
 /**
- * T2278–T2285 — the copies of other Macs' conversations were whole and only grew (11 GB on one Mac, the largest 1 GB).
+ * T2278 — the copies of other Macs' conversations were whole and only grew (11 GB on one Mac, the largest 1 GB).
  * Now a copy takes at most 32 MB of the disk and the Chat shows what it showed. Real RemoteTranscripts, the scripts it
  * sends and the Chat's reader, a fake ssh. Electron-less.
  */
@@ -114,7 +114,7 @@ for (const python of [true, false]) {
     })
 }
 
-test('T2279 a copy an earlier version left whole shrinks, shows the same and is gone on with', async () => {
+test('T2278 a copy an earlier version left whole shrinks, shows the same and is gone on with', async () => {
     const host = setup(true, conversation(0, exchangesOf(60 * MB)))
     try {
         mkdirSync(host.copies, { recursive: true })
@@ -137,7 +137,7 @@ test('T2279 a copy an earlier version left whole shrinks, shows the same and is 
     }
 })
 
-test('T2279 a copy of a session whose Mac is not connected shrinks too', async () => {
+test('T2278 a copy of a session whose Mac is not connected shrinks too', async () => {
     const host = setup()
     const remote = new RemoteTranscripts({
         sessions: () => [], onConversation: () => undefined, dir: host.copies, controlDir: join(host.box.root, 'cm'), sshBinary: join(host.box.bin, 'slow-ssh')
@@ -159,7 +159,7 @@ test('T2279 a copy of a session whose Mac is not connected shrinks too', async (
     }
 })
 
-test('T2280 an open Chat keeps every turn it holds, with what «Show all» reads, and the copy shrinks once it is closed', async () => {
+test('T2278 an open Chat keeps every turn it holds, with what «Show all» reads, and the copy shrinks once it is closed', async () => {
     const host = setup(true, conversation(0, 10))
     try {
         host.open()
@@ -185,7 +185,7 @@ test('T2280 an open Chat keeps every turn it holds, with what «Show all» reads
     }
 })
 
-test('T2281 a Chat opened while the end is still coming shows whole turns only, and says that there is more before', async () => {
+test('T2278 a Chat opened while the end is still coming shows whole turns only, and says that there is more before', async () => {
     const host = setup(true, conversation(0, exchangesOf(18 * MB)))
     try {
         const remote = host.open()
@@ -203,7 +203,7 @@ test('T2281 a Chat opened while the end is still coming shows whole turns only, 
     }
 })
 
-test('T2281 a conversation of up to 16 MB is whole', async () => {
+test('T2278 a conversation of up to 16 MB is whole', async () => {
     const text = conversation(0, exchangesOf(15 * MB))
     const host = setup(true, text)
     try {
@@ -216,7 +216,7 @@ test('T2281 a conversation of up to 16 MB is whole', async () => {
     }
 })
 
-test('T2282 a conversation nobody reads grows by 100 MB: the copy never takes much more than the limit', async () => {
+test('T2278 a conversation nobody reads grows by 100 MB: the copy never takes much more than the limit', async () => {
     const host = setup(true, conversation(0, 5))
     try {
         host.open()
@@ -236,7 +236,7 @@ test('T2282 a conversation nobody reads grows by 100 MB: the copy never takes mu
     }
 })
 
-test('T2283 a shrunk copy waits beside an empty Chat while nothing runs there, and goes on without coming again', async () => {
+test('T2278 a shrunk copy waits beside an empty Chat while nothing runs there, and goes on without coming again', async () => {
     const host = setup(true, conversation(0, exchangesOf(40 * MB)))
     try {
         host.open()
@@ -257,9 +257,9 @@ test('T2283 a shrunk copy waits beside an empty Chat while nothing runs there, a
     }
 })
 
-test('T2283 another long conversation in the same session: nothing of the one before is shown, nor kept on the disk', async () => {
+test('T2278 another long conversation in the same session: nothing of the one before is shown, nor kept on the disk', async () => {
     const host = setup(true, conversation(0, exchangesOf(10 * MB)))
-    const next = id(2283)
+    const next = id(2278)
     try {
         host.open()
         await host.follow()
@@ -278,7 +278,7 @@ test('T2283 another long conversation in the same session: nothing of the one be
     }
 })
 
-test('T2283 a shrink that was cut short (the app was killed) ends with the right words', async () => {
+test('T2278 a shrink that was cut short (the app was killed) ends with the right words', async () => {
     const host = setup(true, conversation(0, exchangesOf(60 * MB)))
     try {
         mkdirSync(host.copies, { recursive: true })
@@ -299,9 +299,9 @@ test('T2283 a shrink that was cut short (the app was killed) ends with the right
     }
 })
 
-test('T2284 a Codex session\'s folder is the one the host names, also when the copy has no first line', async () => {
+test('T2278 a Codex session\'s folder is the one the host names, also when the copy has no first line', async () => {
     const box = sandbox()
-    const key = 'a50b5e3c-7000-4000-8000-000000002284'
+    const key = 'a50b5e3c-7000-4000-8000-000000002278'
     const folder = join(box.home, '.codex/sessions/2027/01/02')
     const log = join(folder, `rollout-2027-01-02T00-00-00-${key}.jsonl`)
     const cwd = '/work/한글 폴더\n둘째 줄'
@@ -332,7 +332,7 @@ test('T2284 a Codex session\'s folder is the one the host names, also when the c
     }
 })
 
-test('T2285 an OpenCode snapshot is never cut: it is one value, read whole', async () => {
+test('T2278 an OpenCode snapshot is never cut: it is one value, read whole', async () => {
     const box = sandbox()
     const remote = new RemoteTranscripts({
         sessions: () => [], onConversation: () => undefined, dir: join(box.root, 'copies'), controlDir: join(box.root, 'cm'), sshBinary: join(box.bin, 'ssh')
@@ -349,8 +349,8 @@ test('T2285 an OpenCode snapshot is never cut: it is one value, read whole', asy
     }
 })
 
-test('T2285 an answer says when it starts in the middle; older headers read as before', () => {
-    const key = 'a50b5e3c-7000-4000-8000-000000002285'
+test('T2278 an answer says when it starts in the middle; older headers read as before', () => {
+    const key = 'a50b5e3c-7000-4000-8000-000000002278'
     const read = (header: string) => parseRemoteSync(Buffer.from(`MARK\n@@ s ${header}\nabc`), 'MARK')[0]
     expect(read(`claude ${key} 100 50 3 1a2b tail`)).toMatchObject({ offset: 50, version: '1a2b', fromTail: true })
     expect(read(`claude ${key} 100 50 3 tail`)).toMatchObject({ offset: 50, fromTail: true })
