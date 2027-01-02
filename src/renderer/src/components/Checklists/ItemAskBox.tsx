@@ -121,6 +121,7 @@ export function ItemAskBox({ owner, checklistId, itemId, ask, askedBy, onAnswer,
                 </p>
                 {markRead && (
                     <Button
+                        key={question}
                         iconOnly
                         data-testid="checklist-item-ask-read"
                         aria-label={read ? 'Mark as unread' : 'Mark as read'}
@@ -174,7 +175,7 @@ export function ItemAskBox({ owner, checklistId, itemId, ask, askedBy, onAnswer,
                 </button>
             </div>
             {!owner && ask.id && (
-                <button disabled={sending || reading} {...oncePerPress(() => void answerWith('In session', true))}
+                <button key={question} disabled={sending || reading} {...oncePerPress(() => void answerWith('In session', true))}
                     title="Mark as answered without sending another message" className="mt-1 text-ds-meta text-gray-400 hover:text-gray-200 disabled:opacity-40">
                     Already answered in session
                 </button>
