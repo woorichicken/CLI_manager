@@ -2290,6 +2290,7 @@ export class ConversationService {
         if (agentOf(info) !== 'claude' || !this.deps.hasTerminal(sessionId) || this.deps.mirror.hasExited(sessionId)) return { status: 'empty' }
         if (!sameStoredConversation(conversation, info?.cliSessionId ?? null) || (await this.agentInFront(sessionId)) === null) return { status: 'left', reason: 'kept' }
         if ((await this.deps.mirror.flush(sessionId)) === false) return { status: 'left', reason: 'screen_behind' }
+        if (this.deps.typing?.get(sessionId) === 'words') return { status: 'empty' }
         const mirror = this.deps.mirror
         if (mirror.asksQuestion ? mirror.asksQuestion(sessionId) : mirror.showsAwaitingInput(sessionId)) return { status: 'empty' }
         const box = mirror.inputBox(sessionId)

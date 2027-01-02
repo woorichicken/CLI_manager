@@ -1033,8 +1033,11 @@ export class ControlApiService {
     /** When we last wrote an Enter that may have opened another conversation: a `/` text's, or one on its own. */
     private readonly commandAt = new Map<string, number>()
     private readonly typingLanes = new Map<string, Promise<void>>()
-    /** Whose keys are going into a session right now: a Chat card's answer, or ones sent here. Each refuses the other. */
-    readonly typing = new Map<string, 'card' | 'keys'>()
+    /**
+     * What is going into a session right now: a Chat card's answer or keys sent here, where each refuses the other, or
+     * words until they are known to be submitted, which are no draft for the Chat to take.
+     */
+    readonly typing = new Map<string, 'card' | 'keys' | 'words'>()
     private readonly firstPrompts = new Set<string>()
     private readonly separatePrompts = new Map<string, { client: string; caller?: string; until: number }>()
     /** Read with controlGeneration, raised with endControlGeneration; never lowered or dropped, since an id can come back. */
@@ -2476,6 +2479,7 @@ export class ControlApiService {
                     if (mention && this.deps.mirror.bracketedPaste(sessionId)) recordedText += ' '
                     const encoded = this.encodeText(sessionId, recordedText, !!input.checkCronTarget, kind, shell)
                     typedSince = performance.now()
+                    if (submit) this.typing.set(sessionId, 'words')
                     write(encoded)
                     typed = true
                     if (!submit) unsent = text
