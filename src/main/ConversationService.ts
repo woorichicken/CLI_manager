@@ -34,7 +34,7 @@ import { answerSteps, confirmTarget, KEYS, PromptAnswerError, readPrompt, withPl
 import { isPartOf, readPlanFile } from './planFile'
 import { displayedToolOutput, type TranscriptReader, type WorkRead } from './TranscriptReader'
 import { AGY_OUTPUT_REF, agyWholeOutput } from './transcript/agyTranscript'
-import { holdsOnly, holdsWords, showsTailOf } from './TerminalMirror'
+import { holdsOnly, holdsWords, showsTailOf, type InputBox } from './TerminalMirror'
 import { chatAttachmentRoot, readChatAttachmentImage } from './chatAttachments'
 import { BackgroundTaskReader, settleBackground } from './transcript/backgroundTasks'
 import type { AliasResolver } from '../shared/agentCommand'
@@ -161,6 +161,7 @@ const SCREEN_BEHIND = {
     message: "This app's copy of the screen has not caught up with the terminal, so nothing was typed. Open the Terminal and go on there; your message stays here."
 } as const satisfies ChatSendResult
 const NOT_ANSWERED_BEHIND = "This app's copy of the screen has not caught up with the terminal, so this question may not be the one there now. Open the Terminal and answer it there."
+const KEYS_GOING_IN = 'Another program was pressing keys in this terminal, so your answer was not sent. Look at the question before you answer.'
 const ANSWER_CUT_SHORT = "Part of this answer went to the terminal, then this app's copy of the screen stopped following it, so the rest was not sent. Open the Terminal and finish the answer there."
 const TERMINAL_REPLACED = "This session's terminal was replaced by a new one, so nothing more was typed. Look at it again."
 const WAITS_IN_NEW_TERMINAL = "This session's terminal was replaced by a new one. The message waits for the agent there."
@@ -269,6 +270,9 @@ export interface ConversationMirror {
 
 export type TurnEnd = NonNullable<ConversationTurn['done']> & { client?: string }
 
+/** Words the Control API is typing into an empty input, and whether the person has typed nothing since. */
+export interface WordsGoingIn { words: string; isUntouched(): boolean }
+
 export interface ConversationServiceDeps {
     session(id: string): ConversationSessionInfo | null
     /** The bot of another Mac whose session this is (shown here by 0024 slice 3b): its Chat shows the words without the preamble. */
@@ -284,6 +288,10 @@ export interface ConversationServiceDeps {
     awaitsNewShell?(id: string): boolean
     /** false: the terminal did not take it */
     writeInput(id: string, data: string): boolean | void
+    /** ControlApiService.typing */
+    typing?: Map<string, 'card' | 'keys' | WordsGoingIn>
+    /** ControlApiService.cardAnsweredAt */
+    cardAnsweredAt?: Map<string, number>
     /** TerminalManager.attachedPty: the terminal the session has now, compared with the one a request came for. */
     attachedPty?(id: string): unknown
     /**
@@ -1869,7 +1877,12 @@ export class ConversationService {
      * person may have answered in the terminal already, or the agent moved on.
      */
     async answerPrompt(sessionId: string, answer: PromptAnswer, from?: From): Promise<PromptAnswerResult> {
-        return this.inLane(sessionId, () => this.answerPromptInLane(sessionId, answer, senderOf(from)))
+        return this.inLane(sessionId, () => this.answerPromptInLane(sessionId, answer, senderOf(from))
+            .then((result) => {
+                if (result.status === 'answered') this.deps.cardAnsweredAt?.set(sessionId, performance.now())
+                return result
+            })
+            .finally(() => this.deps.typing?.get(sessionId) === 'card' && this.deps.typing.delete(sessionId)))
     }
 
     private async answerPromptInLane(sessionId: string, answer: PromptAnswer, sender: ChatSender | null): Promise<PromptAnswerResult> {
@@ -1881,14 +1894,17 @@ export class ConversationService {
         const driven = drivenAgentOf(this.deps.session(sessionId))
         const current = readsOnly(agentOf(this.deps.session(sessionId))) ? null : this.promptOn(sessionId, this.deps.mirror.screen(sessionId), driven ?? 'claude')
         const alreadyAnswered = current !== null && this.stillAnswered(sessionId, current)
-        if (!current || current.signature !== answer.signature || alreadyAnswered) {
+        const hasChanged = !current || current.signature !== answer.signature || alreadyAnswered
+        if (hasChanged || this.deps.typing?.get(sessionId) === 'keys') {
             const entry = this.entry(sessionId)
             await this.refreshScreen(sessionId, entry, true)
             this.bump(sessionId, entry)
             this.dropIfIdle(sessionId, entry)
+            if (!hasChanged) return { status: 'rejected', reason: 'not_answerable', message: KEYS_GOING_IN }
             return { status: 'rejected', reason: 'prompt_changed', message: 'The question on screen changed. Look at it again before answering.' }
         }
         if (!current.answerable) return { status: 'rejected', reason: 'not_answerable', message: 'Answer this question in the terminal.' }
+        this.deps.typing?.set(sessionId, 'card')
         if (current.agent === 'opencode') return this.answerOpenCode(sessionId, current, answer, sender)
         let steps
         try {
@@ -2290,6 +2306,8 @@ export class ConversationService {
         if (mirror.asksQuestion ? mirror.asksQuestion(sessionId) : mirror.showsAwaitingInput(sessionId)) return { status: 'empty' }
         const box = mirror.inputBox(sessionId)
         if (!box || (!box.typed.trim() && !box.clipped)) return { status: 'empty' }
+        const going = this.deps.typing?.get(sessionId)
+        if (typeof going === 'object' && holdsOnlyGoingIn(box, going)) return { status: 'empty' }
         if (box.hiddenAbove) return { status: 'left', reason: 'several_lines' }
         const allowed = sender ? () => sender.allowed() : undefined
         // Stop's prompt back in the box (f49af50a r2): a long one wraps over rows, a pasted one shows as «[Pasted text
@@ -2671,6 +2689,9 @@ export function chatSuggestion(
 const DRAFT_PLACEHOLDER = /\[(?:Pasted text #\d+|Image #\d+)/
 /** Only Claude Code's paste placeholders («[Pasted text #1 +12 lines]»), nothing typed around them */
 const DRAFT_PLACEHOLDER_ONLY = /^(?:\[Pasted text #\d+(?: \+\d+ lines?)?\]\s*)+$/
+const ONE_PASTE_PLACEHOLDER = /^\[Pasted text #\d+[^\]]*\]$/
+/** Claude Code 2.1.358 draws more than 800 characters, or several lines, as a paste placeholder. */
+const LONGEST_UNFOLDED = 800
 
 /**
  * The typed text the chat may offer to clear (ovis claudeClearableDraft, MIT): one row of a `❯`
@@ -2690,6 +2711,14 @@ function holdsReturnedPrompt(box: { typed: string; typedWithCuts?: string; clipp
     if (!typed) return false
     if (holdsOnly(box, returned)) return true
     return DRAFT_PLACEHOLDER_ONLY.test(typed)
+}
+
+/** The box holds nothing but words that are going in: all of them or, while the person types nothing, half drawn or folded. */
+function holdsOnlyGoingIn(box: Omit<InputBox, 'suggestion'>, { words, isUntouched }: WordsGoingIn): boolean {
+    if (box.clipped || !isUntouched()) return false
+    const [shown, going] = [box.typed, words].map((text) => text.normalize('NFD').replace(/\s/g, ''))
+    const isFoldable = /[\r\n]/.test(words) || words.length > LONGEST_UNFOLDED
+    return going.startsWith(shown) || showsTailOf(box, words) || (isFoldable && ONE_PASTE_PLACEHOLDER.test(box.typed.trim()))
 }
 
 /** The conversation a draft was meant for is still the session's: an id found meanwhile (none stored yet) is the same one. */

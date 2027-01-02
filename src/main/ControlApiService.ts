@@ -46,7 +46,7 @@ import { maskSecretLines } from './maskSecrets'
 import type { HostCatalogRow } from '../shared/hostCatalog'
 import { PLUGIN_LOG_LINES, type PluginActionResult, type PluginFeedbackItem, type PluginInstallRequestResult, type PluginFeedbackList, type PluginFeedbackStatus, type PluginSource, type PluginState, type PluginsOverview, type PluginStatus } from '../shared/plugins'
 import { PluginFeedbackError } from './plugins/PluginFeedbackStore'
-import type { ForkOpenInput, ForkOpenResult, NoticeDraft, NoticeRetry } from './ConversationService'
+import type { ForkOpenInput, ForkOpenResult, NoticeDraft, NoticeRetry, WordsGoingIn } from './ConversationService'
 import { existsSync, realpathSync, statSync } from 'fs'
 import path from 'path'
 import { v4 as uuidv4 } from 'uuid'
@@ -1033,6 +1033,13 @@ export class ControlApiService {
     /** When we last wrote an Enter that may have opened another conversation: a `/` text's, or one on its own. */
     private readonly commandAt = new Map<string, number>()
     private readonly typingLanes = new Map<string, Promise<void>>()
+    /**
+     * What is going into a session right now: a Chat card's answer or keys sent here, where each refuses the other, or
+     * words typed into an empty input until they are known to be submitted, which are no draft for the Chat to take.
+     */
+    readonly typing = new Map<string, 'card' | 'keys' | WordsGoingIn>()
+    /** When the last answer on a Chat card had gone in: keys received before that were not meant for what came up after it. */
+    readonly cardAnsweredAt = new Map<string, number>()
     private readonly firstPrompts = new Set<string>()
     private readonly separatePrompts = new Map<string, { client: string; caller?: string; until: number }>()
     /** Read with controlGeneration, raised with endControlGeneration; never lowered or dropped, since an id can come back. */
@@ -1107,6 +1114,7 @@ export class ControlApiService {
 
     constructor(private readonly deps: ControlApiDeps) {
         deps.terminals.events.on('replaced', (id: string) => {
+            this.typing.delete(id)
             this.endControlGeneration(id)
             this.openedBy.delete(id)
             this.withoutTheirAgent.delete(id)
@@ -2234,6 +2242,7 @@ export class ControlApiService {
         return this.logInput(sessionId, this.inTypingLane(sessionId, async () => {
             const checked = this.withoutTheirAgent.has(sessionId) && !released() ? await this.asWordsForItsAgent(sessionId, input) : input
             return this.typeAndSubmitNow(sessionId, checked, received, released, allowed, isAsking, agent, quotesPass)
+                .finally(() => this.typing.get(sessionId) !== 'card' && this.typing.delete(sessionId))
         }))
     }
 
@@ -2472,6 +2481,11 @@ export class ControlApiService {
                     if (mention && this.deps.mirror.bracketedPaste(sessionId)) recordedText += ' '
                     const encoded = this.encodeText(sessionId, recordedText, !!input.checkCronTarget, kind, shell)
                     typedSince = performance.now()
+                    const since = typedSince
+                    const box = this.promptBox(sessionId, kind)
+                    if (submit && !box?.typed.trim() && !box?.hiddenAbove) {
+                        this.typing.set(sessionId, { words: recordedText, isUntouched: () => !this.deps.terminals.personTypedSince?.(sessionId, since) })
+                    }
                     write(encoded)
                     typed = true
                     if (!submit) unsent = text
@@ -2582,6 +2596,11 @@ export class ControlApiService {
             // the first keys after text that was not submitted are for that text; what a key opened, the next ones answer
             if (unsent) refuseNewQuestion(unsent)
             if (key === '\r' && unsent && mixed(unsent)) return false
+            const isLate = (typedSince ?? received.at) <= (this.cardAnsweredAt.get(sessionId) ?? 0)
+            if (isLate || this.typing.get(sessionId) === 'card') {
+                throw inputStopped('awaiting_input', `The question on the screen ${isLate ? 'was' : 'is being'} answered on its Chat card${written ? ', so the keys after what was already typed were not pressed' : '. Nothing was typed'}. Read the screen before you send keys again.`, written)
+            }
+            this.typing.set(sessionId, 'keys')
             write(key)
             if (key === '\r') this.commandAt.set(sessionId, performance.now())
             unsent = unsent && EDITS_THE_LINE.test(key) ? unsent + key.trim() : ''

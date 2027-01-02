@@ -2402,7 +2402,8 @@ const cronService: CronService = new CronService({
         agentStillThere: async (sessionId) => (await terminalManager.foregroundKind(sessionId)).kind !== 'shell',
         close: (sessionId) => {
             const closable = closableCronSession(sessionId)
-            if (!closable) return null
+            const asked = inbox.list({ unreadOnly: true }).some((r) => r.sessionId === sessionId && r.client !== 'autocron' && (r.kind === 'login' || r.kind === 'question'))
+            if (!closable || asked) return null
             const { found, agent, id } = closable
             const conversation: CronRunConversation = {
                 agent, id, cwd: found.cwd, name: found.name,
@@ -2600,6 +2601,8 @@ const conversationService: ConversationService = new ConversationService({
     awaitsNewShell: (id) => terminalManager.awaitsNewShell(id),
     // words for the agent wait for no shell that is still starting
     writeInput: (id, data) => terminalManager.hasTerminal(id) && terminalManager.writeInput(id, data),
+    get typing() { return controlApiService.typing },
+    get cardAnsweredAt() { return controlApiService.cardAnsweredAt },
     attachedPty: (id) => terminalManager.attachedPty(id),
     inputRefusal: (id) => remoteRefusal(id),
     catchingUpWith: (id) => {
