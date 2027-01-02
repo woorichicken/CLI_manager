@@ -1045,13 +1045,15 @@ The poll uses `GET /v1/sessions?scope=all&view=host-metadata`. This view lists o
 host itself opened locally. Each row contains `id`, `name`, `role`, `tags`, `remote: null`,
 `aiControlled`, `controlledBy`, `connectedAt` and `hidden` (an Autocron session working in the background
 there: the viewer leaves it out of its lists too, until its own Mac shows it; absent from an older host).
-`sharedMemo` is the session's memo, every page (absent from an older host). Since 2026-12-23 the view also lists
+`sharedMemo` is the session's memo, every page (absent from an older host), and `sharedMemoAt` (ms) when its words last
+changed (absent when that is not known). Since 2026-12-23 the view also lists
 sessions another Mac opened here, for their memo.
 `fileCwd` is the host's absolute project folder for resolving relative Chat links on its own sessions.
 It can be absent on older hosts. The viewer keeps it in memory and omits it from session and catalog rows.
 It has no search or label filters.
 
-`POST /v1/sessions/:id/memo` `{ pages, base }` saves that memo, for the app on another Mac only: anything else gets
+`POST /v1/sessions/:id/memo` `{ pages, base, editedAt? }` saves that memo (`editedAt`: when it was written there; one still
+to come, or none, counts as now), for the app on another Mac only: anything else gets
 `403 memo_not_writable`, also through `/v1/hosts/:host/api` and `host_api` — the API writes no memos. `409 memo_changed`
 carries the `pages` there now when they are no longer `base`.
 

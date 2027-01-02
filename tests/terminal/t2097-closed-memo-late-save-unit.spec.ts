@@ -58,11 +58,11 @@ test.describe('T2097 closed memo late saves', () => {
         expect(closed.of('s1')).toMatchObject({ sessionId: 's1', name: 'Alpha', folder: 'Store', pages: ['before'], closedAt: 1000, base: ['before'] })
 
         expect(closed.lateSave('s1', ['typed later'], readMemoEdit(['before'], ['typed later'], [0]))).toBe(true)
-        expect(closed.of('s1')).toEqual({ sessionId: 's1', name: 'Alpha', folder: 'Store', pages: ['typed later'], closedAt: 1000, base: ['before'] })
+        expect(closed.of('s1')).toEqual({ sessionId: 's1', name: 'Alpha', folder: 'Store', pages: ['typed later'], closedAt: 1000, editedAt: 1550, base: ['before'] })
 
         const afterRestart = new ClosedMemos({ store, now: () => 9999 })
         expect(afterRestart.lateSave('s1', ['typed after restart'], readMemoEdit(['typed later'], ['typed after restart'], [0]))).toBe(true)
-        expect(afterRestart.of('s1')).toEqual({ sessionId: 's1', name: 'Alpha', folder: 'Store', pages: ['typed after restart'], closedAt: 1000, base: ['before'] })
+        expect(afterRestart.of('s1')).toEqual({ sessionId: 's1', name: 'Alpha', folder: 'Store', pages: ['typed after restart'], closedAt: 1000, editedAt: 9999, base: ['before'] })
     })
 
     test('deleted memos stay deleted, and empty sessions past the last 50 stay refused', () => {

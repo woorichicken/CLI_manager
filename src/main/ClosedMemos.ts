@@ -1,6 +1,6 @@
 import type { ClosedMemo } from '../shared/closedMemos'
 import { conversationOf, isSameConversation, type ConversationPlace } from '../shared/stars'
-import { isMemoPages, memoPagesIn, mergeMemos, sameMemo, starredPagesIn, type HostMemo } from '../shared/hostMemo'
+import { isEditTime, isMemoPages, memoPagesIn, mergeMemos, sameMemo, starredPagesIn, type HostMemo } from '../shared/hostMemo'
 import { findPage, moveStars, NEW_PAGE, readMemoStars, setStar, type MemoEdit, type MemoStars } from '../shared/memoStars'
 
 export const CLOSED_MEMOS_KEY = 'closedMemos'
@@ -13,6 +13,7 @@ interface MemoSession {
     memo?: string
     memoPages?: string[]
     memoStars?: MemoStars
+    memoEditedAt?: number
     hostMemo?: HostMemo
     cliSessionId?: string
     remote?: { host: string; conversation?: { id: string } }
@@ -31,6 +32,9 @@ function keptWith(pages: readonly unknown[], at: readonly number[]): { pages: st
     return { pages: written(pages), ...(starred.length > 0 ? { starred } : {}) }
 }
 
+/** To compare two: the same words edited and put back are the same memo. */
+const undatedText = (memo: ClosedMemo | null): string => JSON.stringify({ ...memo, editedAt: undefined })
+
 function readConversation(value: unknown): ConversationPlace | null {
     const { conversationId, remoteHost } = (value && typeof value === 'object' ? value : {}) as Partial<ConversationPlace>
     if (typeof conversationId !== 'string' || !conversationId) return null
@@ -39,7 +43,7 @@ function readConversation(value: unknown): ConversationPlace | null {
 
 function readClosedMemo(value: unknown): ClosedMemo | null {
     if (!value || typeof value !== 'object') return null
-    const { sessionId, name, folder, pages, closedAt, base, starred, conversation } = value as Partial<ClosedMemo>
+    const { sessionId, name, folder, pages, closedAt, editedAt, base, starred, conversation } = value as Partial<ClosedMemo>
     if (typeof sessionId !== 'string' || !sessionId || !Array.isArray(pages)) return null
     const kept = keptWith(pages, readMemoStars({ pages, at: starred })?.at ?? [])
     if (kept.pages.length === 0) return null
@@ -50,6 +54,7 @@ function readClosedMemo(value: unknown): ClosedMemo | null {
         folder: typeof folder === 'string' ? folder : '',
         ...kept,
         closedAt: typeof closedAt === 'number' && Number.isFinite(closedAt) ? closedAt : 0,
+        ...(isEditTime(editedAt) ? { editedAt } : {}),
         ...(isMemoPages(base) ? { base } : {}),
         ...(place ? { conversation: place } : {})
     }
@@ -61,6 +66,10 @@ export class ClosedMemos {
     private readonly latelyClosed = new Map<string, { about: Omit<ClosedMemo, 'pages' | 'starred'>; whole: MemoStars }>()
 
     constructor(private readonly deps: ClosedMemosDeps) {}
+
+    private now(): number {
+        return (this.deps.now ?? Date.now)()
+    }
 
     list(): ClosedMemo[] {
         const stored = this.deps.store.get(CLOSED_MEMOS_KEY)
@@ -74,7 +83,7 @@ export class ClosedMemos {
         // nothing unsent: whatever is kept here is what that Mac had, so its memo wins when the session shows again
         const base = shared ? (shared.unsent || !sameMemo(pages, shared.base) ? shared.base : written(pages)) : []
         const conversation = conversationOf(session)
-        const about = { sessionId: session.id, name: session.name, folder, closedAt: (this.deps.now ?? Date.now)(), ...(base.length > 0 ? { base } : {}), ...(conversation ? { conversation } : {}) }
+        const about = { sessionId: session.id, name: session.name, folder, closedAt: this.now(), ...(isEditTime(session.memoEditedAt) ? { editedAt: session.memoEditedAt } : {}), ...(base.length > 0 ? { base } : {}), ...(conversation ? { conversation } : {}) }
         this.latelyClosed.delete(session.id)
         this.latelyClosed.set(session.id, { about, whole: { pages, at: starredPagesIn(session) } })
         if (this.latelyClosed.size > LATELY_CLOSED_MAX) this.latelyClosed.delete(this.latelyClosed.keys().next().value!)
@@ -95,10 +104,11 @@ export class ClosedMemos {
             const seenAt = edit.seen.flatMap((page, i) => (written([page]).length > 0 ? [i] : []))
             const stars = isSeen ? { pages: [...edit.seen], at: (starred ?? []).map((place) => seenAt[place]) } : { pages: stored, at: starred ?? [] }
             const at = moveStars(stars, next, edit)
-            this.save(this.list().map((memo) => (memo.sessionId === sessionId ? { ...about, ...keptWith(next, at) } : memo)))
+            this.save(this.list().map((memo) => (memo.sessionId === sessionId ? { ...about, ...(sameMemo(written(next), stored) ? {} : { editedAt: this.now() }), ...keptWith(next, at) } : memo)))
             return true
         }
         const at = moveStars(closed.whole, pages, edit)
+        if (!sameMemo(closed.whole.pages, pages)) closed.about = { ...closed.about, editedAt: this.now() }
         this.put(closed.about, pages, at)
         closed.whole = { pages: [...pages], at }
         return true
@@ -137,7 +147,7 @@ export class ClosedMemos {
     async openWith<Opened extends { terminalStarted: boolean }>(place: ConversationPlace, open: (readMemo: () => ClosedMemo | undefined) => Promise<Opened>): Promise<Opened> {
         let memo: ClosedMemo | undefined
         const opened = await open(() => (memo = this.closedLast(place)))
-        if (memo && opened.terminalStarted && JSON.stringify(this.of(memo.sessionId)) === JSON.stringify(memo)) this.handOver(memo)
+        if (memo && opened.terminalStarted && undatedText(this.of(memo.sessionId)) === undatedText(memo)) this.handOver(memo)
         return opened
     }
 

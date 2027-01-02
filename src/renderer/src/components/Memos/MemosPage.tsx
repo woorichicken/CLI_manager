@@ -9,13 +9,15 @@ import { formatAgo } from '../../utils/board'
 import { moveStars } from '../../../../shared/memoStars'
 import { memoStarsOf, useMemoStarChanges } from '../../utils/memoStars'
 import { closedMemoCards, importantPages, memoCardsOf, memoMatches, type MemoCardItem } from '../../utils/memoCards'
-import { lastMemoWriteSeq, memoWriteOf, useMemoWriteSeq } from '../../utils/memoWrites'
+import { MEMO_ORDERS, type MemoOrder } from '../../utils/memoOrder'
+import { lastMemoWriteSeq, memoTimeOf, memoWriteOf, useMemoWriteSeq } from '../../utils/memoWrites'
 import { otherLayerOpen } from '../../utils/pageEscapeLayers'
 import { hasPrimaryModifier } from '../../utils/platform'
 import { useShortcutKeys } from '../../utils/shortcutHints'
 import { memoPagesOf } from '../SessionMemo'
-import { Button, FindField } from '../ui'
+import { Button, FindField, Select } from '../ui'
 import { MemoCard } from './MemoCard'
+import { useMemoOrder } from './useMemoOrder'
 import './memoPaper.css'
 
 const CLOSED_OPEN_KEY = 'memos-closed-open'
@@ -53,14 +55,19 @@ export function MemosPage({ active, onBack, ...body }: MemosPageProps): React.Re
     )
 }
 
+interface StoredMemos {
+    memos: Map<string, { pages: string[]; editedAt?: number }>
+    seq: number
+}
+
 /** What main has now (App's copy of a session does not follow its memo's saves), and which writes it already holds. */
-function useStoredMemos(): { pages: Map<string, string[]>; seq: number } | null {
-    const [stored, setStored] = useState<{ pages: Map<string, string[]>; seq: number } | null>(null)
+function useStoredMemos(): StoredMemos | null {
+    const [stored, setStored] = useState<StoredMemos | null>(null)
     useEffect(() => {
         let live = true
         const seq = lastMemoWriteSeq()
         window.api.getWorkspaces().then((workspaces) => {
-            if (live) setStored({ seq, pages: new Map(workspaces.flatMap((w) => (w.sessions ?? []).map((s) => [s.id, memoPagesOf(s.memo, s.memoPages)] as const))) })
+            if (live) setStored({ seq, memos: new Map(workspaces.flatMap((w) => (w.sessions ?? []).map((s) => [s.id, savedIn(s)] as const))) })
         }).catch((error) => console.error('[memos] read failed', error))
         return () => {
             live = false
@@ -68,6 +75,8 @@ function useStoredMemos(): { pages: Map<string, string[]>; seq: number } | null 
     }, [])
     return stored
 }
+
+const savedIn = (session: TerminalSession): { pages: string[]; editedAt?: number } => ({ pages: memoPagesOf(session.memo, session.memoPages), editedAt: session.memoEditedAt })
 
 /**
  * The closed ones, and for each session closed and seen again the writes made before the close: what this page read or
@@ -126,14 +135,14 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
     const [editing, setEditing] = useState<{ id: string; columnStarts: ReadonlySet<string> | null } | null>(null)
 
     const live = useMemo(() => {
-        const pagesOf = (session: TerminalSession): string[] => {
-            const write = memoWriteOf(session.id)
+        const savedOf = (session: TerminalSession): { pages: string[]; editedAt?: number } => {
             const ended = closedAt.get(session.id)
-            if (write && write.seq > Math.max(stored?.seq ?? 0, ended ?? 0)) return write.pages
-            if (ended !== undefined) return memoPagesOf(session.memo, session.memoPages)
-            return stored?.pages.get(session.id) ?? memoPagesOf(session.memo, session.memoPages)
+            const read = (ended === undefined && stored?.memos.get(session.id)) || savedIn(session)
+            const isLater = (heard: { seq: number } | undefined): boolean => heard !== undefined && heard.seq > Math.max(stored?.seq ?? 0, ended ?? 0)
+            const [write, time] = [memoWriteOf(session.id), memoTimeOf(session.id)]
+            return { pages: isLater(write) ? write!.pages : read.pages, editedAt: isLater(time) ? time!.editedAt ?? undefined : read.editedAt }
         }
-        return memoCardsOf(workspaces, folders, pagesOf, editing?.id ?? null, (session, pages) => moveStars(memoStarsOf(session), pages))
+        return memoCardsOf(workspaces, folders, (session) => savedOf(session).pages, editing?.id ?? null, (session, pages) => moveStars(memoStarsOf(session), pages), (session) => savedOf(session).editedAt)
     // `writeSeq` and `starChanges` are what makes `memoWriteOf` and `memoStarsOf` answer anew
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [workspaces, folders, stored, writeSeq, starChanges, closedMemos, editing?.id])
@@ -168,8 +177,10 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
         if (importantOnly && important.length === 0) return false
         return memoMatches(importantOnly ? { ...item, pages: important.map((at) => item.pages[at]) } : item, query)
     }
-    const shownLive = open.filter((item) => item.sessionId === editing?.id || isShown(item))
-    const shownClosed = closed.filter(isShown)
+    const list = useRef<HTMLDivElement>(null)
+    const sorted = useMemoOrder(list, { open, closed }, editing !== null)
+    const shownLive = sorted.open.filter((item) => item.sessionId === editing?.id || isShown(item))
+    const shownClosed = sorted.closed.filter(isShown)
     const importantCount = [...open, ...closed].reduce((count, item) => count + importantPages(item).length, 0)
     const total = open.length + closed.length
     const found = shownLive.length + shownClosed.length
@@ -177,7 +188,6 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
     const [closedOpen, setClosedOpen] = useState(() => localStorage.getItem(CLOSED_OPEN_KEY) === 'true')
     const closedShown = closedOpen || finding || importantOnly || open.length === 0
 
-    const list = useRef<HTMLDivElement>(null)
     // Until everything is read the page can be too short for the place it was left at, and `scrollTop` takes the shorter one.
     const leftAt = useRef<number | null>(scrollTop.current)
     const allRead = stored !== null && closedRead
@@ -186,6 +196,12 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
         list.current.scrollTop = leftAt.current
         if (allRead) leftAt.current = null
     }, [allRead])
+    const pickOrder = (order: MemoOrder): void => {
+        leftAt.current = null
+        setEditing(null)
+        sorted.pick(order)
+        list.current?.scrollTo({ top: 0 })
+    }
 
     // The columns even out their heights: a card growing under the typing would send others, or itself, to the next
     // column. While one is edited each column starts at the card it started with.
@@ -280,10 +296,10 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
 
     return (
         <>
-            <div className="shrink-0 flex items-center gap-2 px-3.5 py-[9px] border-b border-white/10 text-xs text-gray-400">
-                <span data-memos-total>{total} {total === 1 ? 'memo' : 'memos'}</span>
+            <div className="shrink-0 flex flex-wrap items-center gap-2 px-3.5 py-[9px] border-b border-white/10 text-xs text-gray-400">
+                <span className="shrink-0" data-memos-total>{total} {total === 1 ? 'memo' : 'memos'}</span>
                 {total > 0 && (
-                    <div className="w-[248px] min-w-0">
+                    <div className="grow basis-[140px] max-w-[248px] min-w-0">
                         <FindField ref={find} label="Find in memos" shortcut data-memos-find value={query}
                             onChange={onQuery} matches={found} total={total} />
                     </div>
@@ -301,8 +317,20 @@ function MemosBody({ workspaces, folders, paper, onShowSession, root, scrollTop,
                         <span className="opacity-70 tabular-nums" data-memos-important-count>{importantCount}</span>
                     </Button>
                 )}
+                {total > 0 && (
+                    <label className="min-w-0 flex items-center gap-1.5">
+                        Sort
+                        <span className="min-w-0 w-[132px]">
+                            <Select value={sorted.order} onChange={(event) => pickOrder(event.target.value as MemoOrder)}
+                                title="Order of the cards. Those it says nothing of come last, in the sidebar's order." data-memos-order>
+                                {MEMO_ORDERS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+                            </Select>
+                        </span>
+                    </label>
+                )}
             </div>
-            <div ref={list} data-memos-list className="flex-1 min-h-0 overflow-y-auto px-3.5 pt-2.5 pb-1" onScroll={(event) => { scrollTop.current = event.currentTarget.scrollTop }}>
+            {/* Chromium would scroll along with a card that is moved by the order as it comes. */}
+            <div ref={list} data-memos-list style={{ overflowAnchor: sorted.wasAwaited ? 'none' : undefined }} className="flex-1 min-h-0 overflow-y-auto px-3.5 pt-2.5 pb-1" onScroll={(event) => { scrollTop.current = event.currentTarget.scrollTop }}>
                 {total === 0 ? (
                     <div className="h-full flex flex-col items-center justify-center gap-1.5 text-[13px] text-gray-400 text-center" data-memos-empty>
                         <strong className="text-sm font-medium text-gray-200">No memos yet</strong>

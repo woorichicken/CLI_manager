@@ -97,6 +97,7 @@ Settings › Bots → preload `getBotWebhooks` / `changeBotWebhooks` → IPC `bo
   - 종이 색은 Settings › General 「Memo paper」(`settings.memoPaper` yellow·dark, 없으면 yellow) — 두 화면이 `memoPaper.css` 의 같은 변수를 쓴다
 - **페이지**(1.20, 제보 533a22ba): 머리 줄 「새 페이지」(맨 끝에 빈 쪽) · ‹ ›(양 끝에서 돌아 감) · `n / N` · 쪽 지우기(글이 있는 쪽은 두 번 눌러야). 쪽이 하나면 넘김·지우기 버튼은 숨는다. 복사는 **보고 있는 쪽**만
   - 중요 쪽(dd6bdb32): 메모 창 머리와 카드의 별이 **보고 있는 쪽**에 붙고, Memos 탭 「Important」 가 별 단 쪽만 남긴다(카드의 쪽 넘기기·찾기도 그 쪽들 사이). 저장은 세션의 `memoStars { pages, at }` — 별을 단 쪽 번호와 그때의 쪽 글, 닫은 메모는 `starred`(쪽 번호). 메모 칸은 그대로이고 이 맥에만 있다(다른 맥·폰·Control API 로 안 나감). 쪽을 쓰는 길은 모두 `putMemoPages` 라 거기서 별이 따라간다: 창의 저장은 쪽마다 어디서 왔는지(`from`)를 함께 보내고, 폰·다른 맥·옛 판이 쓴 것은 글로 찾는다(`shared/memoStars.ts` `findPage` — 하나로 정해지지 않으면 뗀다). 메모를 쓰는 새 길도 `putMemoPages` 로
+  - 정렬(1f68aca3, 2027-01-02): 머리줄 Sort — Sidebar order · Recently edited · Name · Recently viewed(`recentSessions` 20개). 말할 것이 없는 메모는 뒤에 사이드바 순서로 남고, 닫힌 메모도 제 묶음 안에서 같은 규칙이다(본 순일 때는 보관 목록의 순서 — 닫은 세션은 최근 본 목록에서 빠진다). 고친 때는 세션의 `memoEditedAt`(ms), 닫은 메모의 `editedAt` — 글이 바뀔 때만 적고 별은 안 바꾼다. 이 판 전에 쓴 메모는 비어 있다. 다른 맥의 메모는 그 맥이 말한 때를 쓰고(0029), 글만 바뀌고 때를 안 말하면 비운다
   - 저장: 1쪽은 그대로 `memo`, 2쪽부터 `memoPages`. 1.19 이전 앱은 `memo` 만 읽고 쓰므로 그 판으로 열어도 1쪽은 그대로 보이고, 옛 판이 1쪽을 고쳐도 `memoPages` 는 남는다(옛 main 은 세션 객체의 모르는 칸을 지우지 않는다). `update-session-memo` 는 네 번째 인자(2쪽부터)를 보낼 때만 `memoPages` 를 바꾼다
   - 예전 한 장 메모의 `-----` 구분선은 자동으로 쪼개지 않는다 — 1쪽에 그대로
   - Related 줄의 메모 미리보기는 모든 쪽에서 첫 줄. Control API 는 `memo`(1쪽)와 `memoPages`(전체, 1쪽부터)를 싣는다
@@ -364,6 +365,7 @@ User Action (Renderer)
           memo?: string,              // Session memo text — page 1
           memoPages?: string[],       // Memo pages 2..n (older builds ignore it)
           memoStars?: { pages, at },  // Memo pages marked important, on this Mac only
+          memoEditedAt?: number,      // When the memo's words last changed; unset = not known
           isPinned?: boolean,         // Kept at the top of the sidebar's All sessions list (unpinned = no field)
           putAway?: string,           // Hidden by a person with what was under it: the id it was hidden with (6781dcc3); not Autocron's `hidden`
           cliSessionId?: string,      // Claude: --session-id we injected · Codex: id found in its rollout (CodexSessionLocator)

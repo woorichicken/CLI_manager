@@ -42,6 +42,7 @@ export interface SeedSession {
     memo?: string
     /** Memo pages after the first. */
     memoPages?: string[]
+    memoEditedAt?: number
     /** Pinned to the top of All sessions. */
     isPinned?: boolean
     /** What the session is for (decision 0015) — stored as given, so a test can seed a bad value too. */
@@ -178,6 +179,7 @@ export async function launchAppWithWorkspaces(workspaces: SeedWorkspace[], optio
                 ...(agentCommands.get(s) ? { cliCommand: agentCommands.get(s) } : {}),
                 ...(s.memo ? { memo: s.memo } : {}),
                 ...(s.memoPages ? { memoPages: s.memoPages } : {}),
+                ...(s.memoEditedAt ? { memoEditedAt: s.memoEditedAt } : {}),
                 ...(s.isPinned ? { isPinned: true } : {}),
                 ...(s.role ? { role: s.role } : {}),
                 ...(s.tags ? { tags: s.tags } : {}),

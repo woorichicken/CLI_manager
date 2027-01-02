@@ -73,7 +73,7 @@ export function MemoCard({ item, state, paper, ago, query, importantOnly, editin
         clearTimeout(waiting.timer)
         unsaved.current = null
         saveMemoEdit({ id: sessionId, workspaceId, memoStars: stars.current }, waiting)
-        noteMemoWrite(sessionId, waiting.pages, 'page')
+        noteMemoWrite(sessionId, waiting.pages, 'page', waiting.seen)
         setDraft(null)
     }, [workspaceId, sessionId])
     const seen = draft?.seen ?? item.pages

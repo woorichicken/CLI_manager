@@ -11,6 +11,7 @@ export interface MemoFields {
     memo?: string
     memoPages?: string[]
     memoStars?: MemoStars
+    memoEditedAt?: number
 }
 
 export const memoPagesIn = (session: MemoFields): string[] => [session.memo ?? '', ...(session.memoPages ?? [])]
@@ -31,6 +32,14 @@ export function putMemoPages(session: MemoFields, pages: readonly string[], edit
     if (pages.length > 1) session.memoPages = pages.slice(1)
     else delete session.memoPages
     putStarredPages(session, moveStars(stars, pages, edit))
+}
+
+export const isEditTime = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0
+
+/** `null`: when is not known. */
+export function putMemoEditedAt(session: MemoFields, at: number | null): void {
+    if (at === null) delete session.memoEditedAt
+    else session.memoEditedAt = at
 }
 
 const trimmed = (pages: readonly string[]): string[] => {

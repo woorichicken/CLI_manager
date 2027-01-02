@@ -9,6 +9,8 @@ export interface ClosedMemo {
     /** its pages that held something, first page first */
     pages: string[]
     closedAt: number
+    /** When its words last changed; unset when that is not known. */
+    editedAt?: number
     /** what the session was on when it was closed */
     conversation?: ConversationPlace
     starred?: number[]

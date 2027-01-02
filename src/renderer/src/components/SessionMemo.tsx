@@ -249,10 +249,11 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
             const save = (): void => {
                 saveTimerRef.current = null
                 pendingSaveRef.current = null
-                saveMemoEdit({ id: sessionId, workspaceId, memoStars }, { seen: seenPages.current, pages: next, from: cameFrom.current })
+                const seen = seenPages.current
+                saveMemoEdit({ id: sessionId, workspaceId, memoStars }, { seen, pages: next, from: cameFrom.current })
                 seenPages.current = next
                 cameFrom.current = placesOf(next)
-                noteMemoWrite(sessionId, next, 'pad')
+                noteMemoWrite(sessionId, next, 'pad', seen)
             }
             pendingSaveRef.current = save
             saveTimerRef.current = setTimeout(save, SAVE_DEBOUNCE_MS)

@@ -100,7 +100,7 @@ export function planHostSessions(input: {
     }
 }
 
-export type HostMetadata = Pick<ApiSession, 'id' | 'name' | 'role' | 'tags' | 'aiControlled' | 'controlledBy' | 'connectedAt' | 'remote'> & { hidden?: boolean; sharedMemo?: unknown; fileCwd?: string }
+export type HostMetadata = Pick<ApiSession, 'id' | 'name' | 'role' | 'tags' | 'aiControlled' | 'controlledBy' | 'connectedAt' | 'remote'> & { hidden?: boolean; sharedMemo?: unknown; sharedMemoAt?: unknown; fileCwd?: string }
 
 export type IncomingHostMetadata = Omit<HostMetadata, 'role' | 'fileCwd'> & { role: string | null; fileCwd?: unknown }
 

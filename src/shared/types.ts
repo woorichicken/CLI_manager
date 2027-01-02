@@ -68,6 +68,8 @@ export interface TerminalSession {
      */
     memoPages?: string[]
     memoStars?: MemoStars
+    /** When the memo's words last changed. Unset: not known — it was written before this was kept, or another Mac did not say. */
+    memoEditedAt?: number
     /** Kept at the top of the sidebar's "All sessions" list, above the recently viewed ones. */
     isPinned?: boolean
     /**

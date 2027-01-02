@@ -12,6 +12,8 @@ export interface MemoCardItem {
     starred: number[]
     remote?: TerminalSession['remote']
     hostMemo?: TerminalSession['hostMemo']
+    /** when its words last changed; unset when that is not known */
+    editedAt?: number
     /** set for a closed session: when it was closed */
     closedAt?: number
 }
@@ -27,19 +29,20 @@ export function memoCardsOf(
     folders: WorkspaceFolder[],
     pagesOf: (session: TerminalSession) => string[],
     editingId: string | null = null,
-    starredOf: (session: TerminalSession, pages: string[]) => number[] = () => []
+    starredOf: (session: TerminalSession, pages: string[]) => number[] = () => [],
+    editedAtOf: (session: TerminalSession) => number | undefined = (session) => session.memoEditedAt
 ): MemoCardItem[] {
     const listed = sidebarWorkspaceOrder(workspaces, folders, true, true)
     const ordered = [...listed, ...workspaces.filter((workspace) => !listed.includes(workspace))]
     return ordered.flatMap((workspace) => (workspace.sessions ?? []).flatMap((session) => {
         const pages = pagesOf(session)
         if (!hasWords(pages) && session.id !== editingId) return []
-        return [{ sessionId: session.id, workspaceId: workspace.id, name: session.name, folder: workspace.name, pages, starred: starredOf(session, pages), ...(session.remote ? { remote: session.remote, hostMemo: session.hostMemo } : {}) }]
+        return [{ sessionId: session.id, workspaceId: workspace.id, name: session.name, folder: workspace.name, pages, starred: starredOf(session, pages), editedAt: editedAtOf(session), ...(session.remote ? { remote: session.remote, hostMemo: session.hostMemo } : {}) }]
     }))
 }
 
 export function closedMemoCards(memos: readonly ClosedMemo[]): MemoCardItem[] {
-    return memos.map(({ sessionId, name, folder, pages, starred = [], closedAt }) => ({ sessionId, workspaceId: '', name, folder, pages, starred, closedAt }))
+    return memos.map(({ sessionId, name, folder, pages, starred = [], closedAt, editedAt }) => ({ sessionId, workspaceId: '', name, folder, pages, starred, closedAt, editedAt }))
 }
 
 const plain = (text: string): string => text.normalize('NFC').toLowerCase()

@@ -24,7 +24,7 @@ import type { SizeAnswer, SizeHandover } from './sizeHandover'
 import type { ClosedMemos } from './ClosedMemos'
 import type { ClosedMemo } from '../shared/closedMemos'
 import { HostMemos, MEMO_PAGES_MAX, MEMO_SEND_MAX_BYTES } from './HostMemos'
-import { isMemoPages, memoPagesIn, putMemoPages, putStarredPages, sameMemo } from '../shared/hostMemo'
+import { isEditTime, isMemoPages, memoPagesIn, putMemoEditedAt, putMemoPages, putStarredPages, sameMemo } from '../shared/hostMemo'
 import type { MemoEdit, MemoStars } from '../shared/memoStars'
 import type { RemoteFileSession } from './RemoteFiles'
 import { applyHostHidden, applyHostMetadata, HOST_AI_MAX_AGE_MS, hostFileFolder, hostSessionsHosts, isHostMetadata, type HostMetadata, type IncomingHostMetadata, type HostSessionsHost } from './HostSessions'
@@ -606,7 +606,7 @@ export interface OpenSessionInput {
     /** Internal (never from the API): the session takes this id — another Mac's pty in this Mac's daemon (decision 0024). */
     fixedId?: string
     /** Internal: the memo its conversation was closed with, read as the session is stored. */
-    readMemo?: () => Pick<ClosedMemo, 'pages' | 'starred'> | undefined
+    readMemo?: () => Pick<ClosedMemo, 'pages' | 'starred' | 'editedAt'> | undefined
     pinned?: boolean
     /** Internal: false leaves off the AI mark (the app itself opened it, not an AI). */
     aiMark?: boolean
@@ -1731,6 +1731,7 @@ export class ControlApiService {
         if (keptMemo) {
             putMemoPages(session, keptMemo.pages)
             putStarredPages(session, keptMemo.starred ?? [])
+            putMemoEditedAt(session, keptMemo.editedAt ?? null)
             if (closedHere?.base) session.hostMemo = { base: closedHere.base, ...(sameMemo(closedHere.base, closedHere.pages) ? {} : { unsent: true }) }
         }
         if (madeSessionFolder) this.deps.broadcast(SESSION_FOLDERS_CHANNEL, this.deps.sessionFolders.list())
@@ -3208,7 +3209,8 @@ export class ControlApiService {
         send: async (target, sessionId, memo) => {
             const host = this.metadataHost(target)
             if (!host) throw new ControlApiError(409, 'host_unavailable', 'The host is not enabled.')
-            const body = Buffer.from(JSON.stringify(memo))
+            const dated = Buffer.from(JSON.stringify(memo))
+            const body = dated.length > MEMO_SEND_MAX_BYTES ? Buffer.from(JSON.stringify({ ...memo, editedAt: undefined })) : dated
             if (body.length > MEMO_SEND_MAX_BYTES) return { status: 413, body: Buffer.alloc(0) }
             return this.forwardToHost(host.hostId, {
                 method: 'POST', path: '/v1/sessions/' + encodeURIComponent(sessionId) + '/memo', body,
@@ -3247,7 +3249,8 @@ export class ControlApiService {
             if (!Array.isArray(rows)) return
             const fresh = rows.filter(isHostMetadata).filter(row => !skip.has(row.id))
             this.mergeHostMetadata(target, fresh, { hostId: host.hostId, skip })
-            this.memos.take(target, new Map(fresh.map(row => [row.id, isMemoPages(row.sharedMemo) ? row.sharedMemo : undefined])))
+            this.memos.take(target, new Map(fresh.map(row => [row.id, isMemoPages(row.sharedMemo) ? row.sharedMemo : undefined])),
+                new Map(fresh.flatMap(row => isEditTime(row.sharedMemoAt) ? [[row.id, row.sharedMemoAt]] : [])))
         } catch {
             return
         } finally {
@@ -3466,9 +3469,9 @@ export class ControlApiService {
         if (!forwarded || !client.startsWith('host-sessions@')) throw memoNotWritable()
         const { session } = this.requireSession(sessionId)
         if (session.remote) throw new ControlApiError(409, 'not_here', 'This session runs on another Mac.')
-        const { pages, base } = body
+        const { pages, base, editedAt } = body
         if (!isMemoPages(pages) || !isMemoPages(base) || pages.length > MEMO_PAGES_MAX) throw new ControlApiError(400, 'bad_memo', 'Give pages and base, each a list of texts.')
-        const answer = this.memos.writeFromAfar(sessionId, pages, base)
+        const answer = this.memos.writeFromAfar(sessionId, pages, base, isEditTime(editedAt) ? editedAt : undefined)
         if (answer === 'gone') throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
         if (answer !== 'saved') throw new ControlApiError(409, 'memo_changed', 'The memo changed here meanwhile.', { pages: answer.conflict })
         return { ok: true }
@@ -5635,7 +5638,7 @@ export class ControlApiService {
 
     listHostMetadata(): HostMetadata[] {
         return this.workspaces().flatMap(w => w.sessions.filter(s => !s.remote).map(s => ({
-            ...this.metadata(s), remote: null, hidden: s.hidden === true, sharedMemo: memoPagesIn(s),
+            ...this.metadata(s), remote: null, hidden: s.hidden === true, sharedMemo: memoPagesIn(s), ...(s.memoEditedAt === undefined ? {} : { sharedMemoAt: s.memoEditedAt }),
             fileCwd: s.fromOtherMac ? undefined : hostFileFolder(s.cwd || w.path)
         })))
     }
