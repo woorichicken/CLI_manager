@@ -3,20 +3,25 @@ import { ControlApiService, type ControlApiDeps, type SendInputInput } from '../
 import { ConversationService } from '../../../src/main/ConversationService'
 import { TerminalMirror } from '../../../src/main/TerminalMirror'
 import { TranscriptReader } from '../../../src/main/TranscriptReader'
+import { TerminalManager } from './terminal-manager'
 
 export const ID = 's'
 export const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
 export interface Question { q: string; options: string[] }
-interface Pane { questions?: Question[]; working?: boolean; draft?: string; echoMs?: number }
+interface Pane { questions?: Question[]; working?: boolean; draft?: string; echoMs?: number; slowEscape?: boolean; losesEnter?: boolean }
 
+/** Claude Code 2.1.358 reads what comes this soon after a lone Escape as Alt+key; text marked as a paste it reads whole. */
+const ESCAPE_ALONE_MS = 60
 const RULE = '─'.repeat(118)
 
 /** One Claude Code pane that the Chat and an API caller use at once: the real services and screen copy over a drawn input box, turn and menus. */
-export async function twoSenders({ questions = [], working = false, draft = '', echoMs = 0 }: Pane = {}) {
+export async function twoSenders({ questions = [], working = false, draft = '', echoMs = 0, slowEscape = false, losesEnter = false }: Pane = {}) {
     const events = new EventEmitter()
     const terminalEvents = new EventEmitter()
     const mirror = new TerminalMirror({ events, getSize: () => ({ cols: 120, rows: 40 }), hasTerminal: () => true } as never)
     events.emit('created', ID, 120, 40)
+    if (slowEscape) events.emit('output', ID, '\x1b[?2004h')
+    let escapeAt = -Infinity
     const pane = { draft, working, questions: [...questions], at: 0, closed: false }
     const keys: Array<{ at: number; from: 'chat' | 'api' | 'person'; data: string }> = []
     const prompts: string[] = []
@@ -35,6 +40,8 @@ export async function twoSenders({ questions = [], working = false, draft = '', 
     const take = (from: 'chat' | 'api', data: string): boolean => {
         if (pane.closed) return false
         keys.push({ at: performance.now(), from, data })
+        if (slowEscape && !data.startsWith('\x1b') && performance.now() - escapeAt < ESCAPE_ALONE_MS) data = data.slice(1)
+        escapeAt = data === '\x1b' ? performance.now() : -Infinity
         const [asked] = pane.questions
         if (asked) {
             if (data === '\x1b[B') pane.at = Math.min(pane.at + 1, asked.options.length - 1)
@@ -43,6 +50,7 @@ export async function twoSenders({ questions = [], working = false, draft = '', 
             else if (asked.options[Number(data) - 1]) pick(Number(data) - 1)
         } else if (data === '\x1b') pane.working = false
         else if (data === '\r') {
+            if (losesEnter) return true
             if (pane.draft) prompts.push(pane.draft)
             pane.draft = ''
         } else if (data === '\x15') pane.draft = ''
@@ -51,6 +59,15 @@ export async function twoSenders({ questions = [], working = false, draft = '', 
         if (echoMs) setTimeout(draw, echoMs)
         else draw()
         return true
+    }
+    const manager = new TerminalManager()
+    let writer: 'chat' | 'api' = 'chat'
+    const inside = manager as unknown as { terminals: Map<string, object>; escapedWithin?(id: string, ms: number): boolean }
+    inside.terminals.set(ID, { pid: 1, write: (data: string) => take(writer, data) })
+    const write = (from: 'chat' | 'api', data: string): boolean => {
+        if (!slowEscape) return take(from, data)
+        writer = from
+        return manager.writeInput(ID, data, from === 'api' ? 'control' : 'direct')
     }
     draw()
     await mirror.flush(ID)
@@ -64,7 +81,8 @@ export async function twoSenders({ questions = [], working = false, draft = '', 
         terminals: {
             events: terminalEvents, hasTerminal: alive, hasChildProcess: async () => true, attachedPty: () => 'pty', foregroundProgram: async () => '42',
             foregroundReader: async () => 'program', foregroundBotProcess: async () => '42:1', awaitsNewShell: () => false,
-            writeInput: (_id: string, data: string) => take('api', data), personTypedSince: typedByPerson, noticeInterruptedSince: typedByPerson
+            writeInput: (_id: string, data: string) => write('api', data), personTypedSince: typedByPerson, noticeInterruptedSince: typedByPerson,
+            escapedWithin: (id: string, ms: number) => inside.escapedWithin?.(id, ms) ?? false
         },
         remoteHosts: () => [], noteApiInput: () => {}, pendingAgent: () => undefined
     } as unknown as ControlApiDeps)
@@ -74,7 +92,7 @@ export async function twoSenders({ questions = [], working = false, draft = '', 
         mirror, hasTerminal: alive, attachedPty: () => 'pty', agentProcess: async () => '42', agentAgeSeconds: async () => null, onChange: () => {},
         typing: api.typing,
         cardAnsweredAt: api.cardAnsweredAt,
-        writeInput: (_id: string, data: string) => take('chat', data),
+        writeInput: (_id: string, data: string) => write('chat', data),
         type: (id: string, text: string, allowed: undefined, agent: string | undefined, options: object) => api.typeForChat(id, text, allowed, agent, options)
     } as unknown as ConstructorParameters<typeof ConversationService>[0])
     return {
@@ -85,6 +103,8 @@ export async function twoSenders({ questions = [], working = false, draft = '', 
             pane.draft = draft
             draw()
         },
+        /** Keys pressed in the terminal itself. */
+        press: (data: string) => write('chat', data),
         /** Another terminal took this one's place under the same session. */
         replaced: () => terminalEvents.emit('replaced', ID),
         /** As an agent that leads others sends: only to an agent, never over a draft. */

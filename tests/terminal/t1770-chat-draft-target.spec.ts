@@ -21,6 +21,7 @@ const dictation = {
 let signature = ''
 let firstOption = 'First'
 let wait = null
+let refusal = null
 const transport = {
     dictation,
     getConversation: async (sessionId: string) => {
@@ -34,7 +35,10 @@ const transport = {
         }
     },
     subscribe: (_, fn) => { changed = () => fn(++revision); return () => {} },
-    send: async (id, text, options) => { calls.push('message ' + text + ' ' + options?.draftTarget); return {status:'sent'} },
+    send: async (id, text, options) => {
+        calls.push('message ' + text + ' ' + options?.draftTarget)
+        return refusal ? refusal.then(() => ({status: 'rejected', reason: 'not_submitted', message: 'Not sent'})) : {status: 'sent'}
+    },
     answerPrompt: async (id, answer) => { calls.push(answer.signature + ' ' + (answer.customText ?? answer.optionIndex)); return {status:'sent'} },
     uploadRemoteAttachment: async (_, file) => ({status:'attached', path:'/project/' + file.name}),
     listCommands: async () => [], listBackgroundTasks: async () => ({tasks: []}), searchFiles: async () => []
@@ -49,6 +53,7 @@ Object.assign(window, {calls, show,
         }
     },
     pause: () => { wait = new Promise((resolve) => { window.resume = resolve }) },
+    refuseLater: () => { refusal = new Promise((resolve) => { window.refuse = () => { refusal = null; resolve(null) } }) },
     redraw: (id, label) => { signature = id; firstOption = label; changed() },
     update: (next, card) => { target = next; question = card; changed() }})
 show('s')
@@ -127,6 +132,55 @@ test('T1770 a draft keeps its destination across views and a fresh page', async 
     await expect(view.page.getByTestId('chat-composer-note')).toContainText(/conversation/i)
     await send().click()
     await expect.poll(calls).toEqual([expect.stringMatching(/Answer A[\s\S]*mine B$/)])
+})
+
+for (const away of [false, true]) test('T2275 a message refused after the conversation changed is not sent there with the next one' + (away ? ', also when the Chat was left' : ''), async () => {
+    await view.page.evaluate(() => (window as any).refuseLater())
+    await field().fill('for A')
+    await send().click()
+    await expect.poll(calls).toEqual(['message for A A'])
+    await update('B')
+    await field().fill('for B')
+    if (away) {
+        await view.page.evaluate(() => (window as any).show('other'))
+        await expect(field()).toHaveValue('')
+    }
+    await view.page.evaluate(() => (window as any).refuse())
+    if (away) await view.page.evaluate(() => (window as any).show('s'))
+    await expect(field()).toHaveValue(/^for A\n+for B$/)
+    await send().click()
+    await expect(view.page.getByTestId('chat-composer-note')).toContainText('The conversation changed')
+    expect(await calls()).toEqual(['message for A A'])
+    await send().click()
+    await expect.poll(calls).toEqual(['message for A A', expect.stringMatching(/^message for A\n+for B B$/)])
+})
+
+for (const order of ['the first conversation is open again', 'both were refused']) test('T2275 words for two conversations are asked about in either: ' + order, async () => {
+    await view.page.evaluate(() => (window as any).refuseLater())
+    await field().fill('for A')
+    await send().click()
+    await expect.poll(calls).toEqual(['message for A A'])
+    await update('B')
+    await field().fill('for B')
+    if (order === 'both were refused') {
+        await view.page.evaluate(() => { const first = (window as any).refuse; (window as any).refuseLater(); (window as any).refuseSecond = (window as any).refuse; (window as any).refuse = first })
+        await send().click()
+        await expect.poll(calls).toHaveLength(2)
+        await view.page.evaluate(() => (window as any).refuse())
+        await expect(field()).toHaveValue('for A')
+        await view.page.evaluate(() => (window as any).refuseSecond())
+    } else {
+        await update('A')
+        await view.page.evaluate(() => (window as any).refuse())
+    }
+    await expect(field()).toHaveValue(/for A/)
+    await expect(field()).toHaveValue(/for B/)
+    const before = await calls()
+    await send().click()
+    await expect(view.page.getByTestId('chat-composer-note')).toContainText('The conversation changed')
+    expect(await calls()).toEqual(before)
+    await send().click()
+    await expect.poll(calls).toHaveLength(before.length + 1)
 })
 
 test('T1770 the original conversation still takes its message directly', async () => {

@@ -1,6 +1,6 @@
 import type { WebSocket } from 'ws'
 import type { PhoneRole, PhoneTerminalServerMessage } from '../../shared/phone'
-import { PHONE_ENTER_GAP_MS, PHONE_MAX_INPUT_LENGTH } from '../../shared/phone'
+import { PHONE_ENTER_GAP_MS, PHONE_INPUT_ACK_MS, PHONE_MAX_INPUT_LENGTH } from '../../shared/phone'
 import type { TerminalEventBus } from '../TerminalManager'
 
 /**
@@ -130,12 +130,14 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
     ws.on('close', cleanup)
     ws.on('error', cleanup)
 
+    let earliestStart = performance.now()
     let typed = false
+    let tooLate = false
     let finishingLine: FinishingLine | null = null
     ws.on('message', (raw) => {
         // closing (revoked, Phone off, exited) or no longer allowed: nothing more reaches the pty
-        if (closed || showingExit || ws.readyState !== ws.OPEN || !stillAllowed()) return
-        let message: { type?: unknown; data?: unknown; lineId?: unknown } | null = null
+        if (closed || tooLate || showingExit || ws.readyState !== ws.OPEN || !stillAllowed()) return
+        let message: { type?: unknown; data?: unknown; lineId?: unknown; elapsedMs?: unknown } | null = null
         try {
             message = JSON.parse(String(raw))
         } catch {
@@ -169,6 +171,17 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
         if ((pending?.length ?? 0) + message.data.length > PHONE_MAX_INPUT_LENGTH) {
             sendMessage({ type: 'error', lineId, reason: 'too_large', message: `Input is limited to ${PHONE_MAX_INPUT_LENGTH} characters at a time.` })
             return
+        }
+        if (typeof message.elapsedMs === 'number' && Number.isFinite(message.elapsedMs) && message.elapsedMs >= 0) {
+            const estimatedStart = performance.now() - message.elapsedMs
+            earliestStart = Math.min(earliestStart, estimatedStart)
+            if (estimatedStart - earliestStart >= PHONE_INPUT_ACK_MS) {
+                sendMessage({ type: 'error', lineId, reason: 'input_refused', message: 'Input arrived too late. Check the terminal and try again.' })
+                // what was typed after it, and is on its way too, was meant to follow it: the phone connects anew
+                tooLate = true
+                if (!finishingLine) ws.close(1000, 'late input')
+                return
+            }
         }
         if (pending) {
             pending.keys.push(message.data)
@@ -213,7 +226,10 @@ export function handleTerminalSocket(ws: WebSocket, sessionId: string, role: Pho
         if (starting) return enter()
         finishingLine = { sessionId, keys: [], length: 0 }
         finishingLines.add(finishingLine)
-        setTimeout(enter, PHONE_ENTER_GAP_MS)
+        setTimeout(() => {
+            enter()
+            if (tooLate) ws.close(1000, 'late input')
+        }, PHONE_ENTER_GAP_MS)
     })
 
     // Keep the socket idle until a new shell or a reconnect prompt. Even cached pages

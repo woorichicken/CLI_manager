@@ -469,10 +469,11 @@ export type PhoneTerminalServerMessage =
 
 export type PhoneTerminalClientMessage =
     /** keys and text for the pty, as the terminal would send them */
-    | { type: 'input'; data: string }
+    | { type: 'input'; data: string; elapsedMs?: number }
     /** The Mac sends Enter and acknowledges the completed line. */
-    | { type: 'line'; data: string; lineId: number }
+    | { type: 'line'; data: string; lineId: number; elapsedMs?: number }
 
+export const PHONE_INPUT_ACK_MS = 10_000
 export const PHONE_ENTER_GAP_MS = 60
 
 /** The longest single input message the server takes (a pasted paragraph is fine). */

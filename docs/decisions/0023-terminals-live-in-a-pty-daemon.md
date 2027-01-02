@@ -94,8 +94,9 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   resume command is **not typed again** (invariant 6). Ptys the daemon kept are taken over even with the switch off;
   the switch only decides where *new* ptys go.
 - **What ends daemon ptys and what does not.**
-  - `install-update` with the switch on: `killAll({ keepDaemonPtys: true })` — the daemon's ptys are let go, not ended;
-    ptys in the app end as before. The new version takes them over. With the switch off they end as at a quit (QA-05).
+  - `install-update` reads the switch at the moment it calls `killAll`, even if the setting changed while saving
+    history or waiting for input. With the switch on, the new version takes over the daemon's ptys. With it off,
+    all ptys end as at a quit (QA-05). Ptys in the app always end.
   - The app crashing or being killed: the daemon's ptys keep running (T409).
   - ⌘Q's «Quit, Keep N Sessions Running»: let go of, as in an update («Quitting and keeping sessions» below).
   - «Terminate All & Quit», the tray's Quit, a deleted session, and the test app's quit: end them, then `shutdown`.
@@ -270,9 +271,16 @@ quit paths of 1.64.0. The dialog is `src/main/quitDialog.ts`, the order of a qui
 - **An End** pressed while the app waits is carried out at once, without Undo.
 - **⌘Q again** while the dialog is up or the histories are saved changes nothing. Before, a second ⌘Q let the app go before
   the shells were ended, so with the switch on «Terminate All & Quit» left them all running.
-- **An update** goes past the dialog and does what it did before; one started while the dialog is up wins over whatever is
-  answered there. Pressed while the quit waits, Install does nothing by itself later: a quit called off says that
-  nothing was installed.
+- **Install** skips the dialog and takes precedence over an answer to a dialog already open. When the daemon keeps
+  sessions, `keepAfterInput` uses the same count and disconnects in the same turn as the last check. It also waits
+  for the first prompt's initial outcome even after the agent has the file, so the app can record whom to tell when
+  the work finishes. It does not wait for a later `landed` check after the opening request returns.
+  The 15 seconds start at Install if the switch is on then. Turning it off ends the wait at the next check.
+  A timeout or a failed check lets installation proceed without a dialog, using the current switch setting.
+  Starts are not stopped for an install (`startsNoMore`): with that, the installer closing the windows would read as a
+  quit, and the app would go before it has installed. Install pressed again while one waits does nothing. `before-quit`
+  lets a quit or shutdown through meanwhile. If a regular quit was already waiting when Install was pressed, it still
+  tells the person that nothing was installed if that quit is called off.
 - **With no terminal, nothing to undo and no host** the quit is not held back even for a moment: a log out or shutdown of
   the Mac asks in the same way.
 - **The tray's Quit** still ends everything without asking, so the rolling-back steps below hold.
