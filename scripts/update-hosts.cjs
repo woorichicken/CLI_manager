@@ -27,9 +27,10 @@
  *                in. The terminal daemon outlives updates, so it usually runs from an old folder while
  *                `ps` still prints /Applications — that is why lsof is asked, not the path names. Only
  *                real folders named <x.y.z>-<stamp>, older than this update and holding nothing but an
- *                update's own files are candidates, and only when that update finished: the app it
- *                replaced is in old/ and no DMG or app still waits to go in. Otherwise another Mac may
- *                be preparing it, and it stays.
+ *                update's own files are candidates, and only when the app that update replaced is in
+ *                old/, was moved there over an hour ago (the time of old/ itself) and no DMG or app still
+ *                waits to go in. Otherwise another Mac may be in the middle of it and could still put the
+ *                old app back, and it stays.
  *                A look cannot be trusted when lsof fails, when it does not list the folder this step
  *                itself holds open, or when a daemon is alive and lsof does not show the file it runs
  *                (by inode: lsof keeps printing the old path of a deleted file). If that is so at the
@@ -70,6 +71,7 @@ const RESTART_SETTLE_MS = 20_000
 const SSH_TIMEOUT_MS = 60_000
 const STAGE_TIMEOUT_MS = 15 * 60_000
 const TIDY_TIMEOUT_MS = 5 * 60_000
+const TIDY_MIN_AGE_MINUTES = 60
 const VERSION_RE = /^\d+\.\d+\.\d+$/
 
 /** Refusals where going on would end the host's sessions — the row says to ask a person. */
@@ -115,6 +117,7 @@ const TIDY_KEPT = {
     open: 'open in pid',
     newer: 'not older than this update',
     staged: 'not the folder of a finished update, so one may still be under way',
+    recent: 'not known to be over an hour old, so its update may still put that app back',
     extra: 'holds something an update does not put there',
     unsure: 'could not tell whether it is in use',
     other: 'not an update folder',
@@ -380,6 +383,7 @@ function tidyScript({ dir }) {
         '  [ "${n##*-}" \\< "${DIR##*-}" ] || { keep "$n" newer; continue; }',
         '  folder "$f/old" && folder "$f/old/$APP" && [ ! -e "$f/app.dmg" ] && empty "$f/new" && empty "$f/mnt" || { keep "$n" staged; continue; }',
         '  ours "$n" || { keep "$n" extra; continue; }',
+        `  aged=$(find "$f/old" -maxdepth 0 -mmin +${TIDY_MIN_AGE_MINUTES}) && [ "$aged" = "$f/old" ] || { keep "$n" recent; continue; }`,
         '  look && daemons && who=$(holder "$n") || { keep "$n" unsure; continue; }',
         '  case "$who" in free) ;; "open "*) keep "$n" "$who"; continue ;; *) keep "$n" unsure; continue ;; esac',
         '  rm -rf "$f" 2>/dev/null',
