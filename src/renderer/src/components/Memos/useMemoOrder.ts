@@ -3,7 +3,7 @@ import type { MemoCardItem } from '../../utils/memoCards'
 import { orderMemos, storedMemoOrder, storeMemoOrder, type MemoOrder } from '../../utils/memoOrder'
 
 const LOOK_AGAIN_MS = 250
-const TOUCHES = ['pointermove', 'pointerdown', 'wheel', 'keydown'] as const
+const TOUCHES = ['pointermove', 'pointerdown', 'wheel'] as const
 
 interface Lists {
     open: MemoCardItem[]
@@ -71,7 +71,6 @@ export function useMemoOrder(list: React.RefObject<HTMLElement | null>, { open, 
         ...drawn,
         order,
         read,
-        isTouched: (): boolean => touched.current,
         pick: (next: MemoOrder): void => {
             picks.current++
             touched.current = false

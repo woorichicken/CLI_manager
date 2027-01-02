@@ -40,7 +40,7 @@ Object.assign(window, {
         getRecentSessions: async () => { await new Promise((resolve) => setTimeout(resolve, Number(localStorage.getItem('recent-wait') ?? 60))); return ['gone', 's6', 's1'] },
         listChatCommands: async () => [], onMemoStarred: () => () => {}, onControlApiSession: (listener: typeof tellSession) => { tellSession = listener; return () => {} },
         onSessionScreenStatus: () => () => {}, onYourTurn: () => () => {}, getYourTurn: async () => ({}), getSessionScreenStatuses: async () => ({ enabled: false, running: true, statuses: [] }),
-        getWorkspaces: async () => structuredClone(workspaces), onClosedMemosChanged: () => () => {}, listClosedMemos: async () => structuredClone(closed)
+        getWorkspaces: async () => structuredClone(workspaces), onClosedMemosChanged: () => () => {}, listClosedMemos: async () => { await new Promise((resolve) => setTimeout(resolve, Number(localStorage.getItem('closed-wait') ?? 0))); return structuredClone(closed) }
     }
 })
 function Page() {
@@ -325,6 +325,57 @@ test('T2280 scrolled before the sessions viewed are told: the page does not go b
     await leave()
     await expect.poll(live).toMatch(/^s6 s1 /)
     expect(await scrolled(), 'the browser may follow the card that was in view, not go back').toBeGreaterThan(200)
+})
+
+test('T2280 in and out of the cards with the keyboard, the pointer lying still: the order is caught up', async () => {
+    test.skip(BEFORE)
+    await sort().selectOption('edited')
+    await view.page.mouse.move(300, 200)
+    await reopen()
+    await expect.poll(live).toBe(EDITED)
+    await sort().focus()
+    await view.page.keyboard.press('Tab')
+    await expect(card('s5').locator(':focus')).toHaveCount(1)
+    await tell('phoneWrites', 's11', ['from the phone'])
+    await view.page.waitForTimeout(600)
+    expect(await live(), 'the keyboard is on a card').toBe(EDITED)
+    await view.page.keyboard.press('Shift+Tab')
+    await expect(sort()).toBeFocused()
+    await expect.poll(live).toBe('s11 s5 s9 s2 s7 s0 s1 s3 s4 s6 s8 s10')
+})
+
+test('T2280 the pointer only went over the cards while the closed memos were read: the page is back where it was left', async () => {
+    test.skip(BEFORE)
+    await size(400, 500)
+    const end = await view.page.locator('[data-memos-list]').evaluate((box) => { box.scrollTop = 9999; return Math.round(box.scrollTop) })
+    await view.page.waitForTimeout(100)
+    await view.page.evaluate(() => localStorage.setItem('closed-wait', '600'))
+    await tell('show', false)
+    await tell('show', true)
+    await expect(view.page.locator('[data-memo-card]')).toHaveCount(12)
+    expect(await scrolled(), 'too short for it yet').toBeLessThan(end)
+    await view.page.mouse.move(200, 300)
+    await view.page.mouse.move(220, 320)
+    await expect(view.page.locator('[data-memo-card]')).toHaveCount(14)
+    await expect.poll(scrolled).toBe(end)
+})
+
+test('T2280 tabbed from Sort to the first card before the sessions viewed are told: the page stays with it', async () => {
+    test.skip(BEFORE)
+    await size(400, 500)
+    await sort().selectOption('viewed')
+    await expect.poll(live).toMatch(/^s6 s1 /)
+    await view.page.locator('[data-memos-list]').evaluate((box) => { box.scrollTop = 200 })
+    await view.page.waitForTimeout(100)
+    await view.page.evaluate(() => localStorage.setItem('recent-wait', '700'))
+    await reopen()
+    expect(await scrolled()).toBe(200)
+    await sort().focus()
+    await view.page.keyboard.press('Tab')
+    await expect.poll(scrolled).toBeLessThan(150)
+    const at = await scrolled()
+    await view.page.waitForTimeout(900)
+    expect(await scrolled()).toBe(at)
 })
 
 test('T2280 a page 120 wide (the sidebar open in a 400 window): Sort stays on it', async () => {
