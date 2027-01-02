@@ -1228,7 +1228,7 @@ in place, and no links are copied to an heir.
 - REST `DELETE /v1/sessions/:id?refuseDraft=1` returns HTTP 409 with `error.code` set to `input_busy`.
   Without the option, REST closes the session.
 - MCP `close_session` guards by default. When another Mac opened or owns the session, or it is attached to the user's own tmux, it reports
-  `Detached from this Mac.` and says where to end the job. A refusal returns HTTP 200 with `result.isError: true`
+  `Detached from this Mac.` and says that the job may still be running and where to end it. A refusal returns HTTP 200 with `result.isError: true`
   and text beginning with its code: `input_busy:`, `screen_behind:` or `agents_running:`. Use `force: true` only with
   permission to lose the draft or the work.
 - Both also refuse, with `agents_running`, while the screen shows that subagents a Claude Code of this Mac started

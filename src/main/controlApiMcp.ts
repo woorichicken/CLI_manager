@@ -1659,7 +1659,7 @@ async function callTool(
             const { handedOver, detached } = bool(args, 'force') === true
                 ? service.closeSession(id, handTo)
                 : await service.closeSessionUnlessDraft(id, handTo)
-            const result = detached ? 'Detached from this Mac. The job is still running. Close it on the Mac that opened it, or in the tmux it was attached to.' : 'Closed.'
+            const result = detached ? 'Detached from this Mac. The job may still be running. Close it on the Mac that opened it, or in the tmux it was attached to.' : 'Closed.'
             return handedOver > 0 ? `${result} ${handedOver} Related pair(s) went to the other session.` : result
         }
         case 'list_session_folders':

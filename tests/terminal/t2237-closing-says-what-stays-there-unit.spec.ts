@@ -4,6 +4,7 @@ import { join } from 'path'
 import { expect, test } from '@playwright/test'
 import { ControlApiError, ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { handleMcpBody } from '../../src/main/controlApiMcp'
+import { runsOnAfterEnd } from '../../src/renderer/src/utils/endSessionPrompt'
 
 /** T2237 — Closing a session that goes on elsewhere is answered as a detach, the person's own tmux too. The sidebar's line: t2237-closing-says-what-stays-there. */
 
@@ -37,9 +38,17 @@ test('T2237 the API says detached of every session that is known to go on, the p
         'my tmux': true, 'my tmux, dropped': false, 'my tmux, over': false, 'our tmux': false, 'opened there': false, owned: true, theirs: true, here: false
     })
 
-    const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'close_session', arguments: { session_id: 'my tmux', force: true } } })
-    const said = JSON.stringify(await handleMcpBody(api(), body, 't2237', 'test', new AbortController().signal))
-    expect(said).toContain('Detached from this Mac. The job is still running. Close it on the Mac that opened it, or in the tmux it was attached to.')
+})
+
+for (const [id, answer] of [
+    ['my tmux', 'Detached from this Mac. The job may still be running. Close it on the Mac that opened it, or in the tmux it was attached to.'],
+    ['owned', 'Detached from this Mac. The job may still be running. Close it on the Mac that opened it, or in the tmux it was attached to.'],
+    ['theirs', 'Detached from this Mac. The job may still be running. Close it on the Mac that opened it, or in the tmux it was attached to.'],
+    ['our tmux', 'Closed.']
+]) test(`T2237 MCP says of a closed session what is known of its job: ${id}`, async () => {
+    const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'close_session', arguments: { session_id: id, force: true } } })
+    const said = await handleMcpBody(api(), body, 't2237', 'test', new AbortController().signal)
+    expect(said).toMatchObject({ result: { content: [{ type: 'text', text: answer }] } })
 })
 
 test('T2237 closed from a phone, the Mac is told of what goes on, not of what had ended already', () => {
@@ -49,11 +58,11 @@ test('T2237 closed from a phone, the Mac is told of what goes on, not of what ha
     expect(block).toContain('broadcast(')
     const told = (id: string, over: string[] = []): boolean => {
         const sent: Array<{ sessionId: string; name: string; by: string; runsOn?: true }> = []
-        const { endSession } = new Function('controlApiService', 'broadcast', 'PHONE_ENDED_SESSION_CHANNEL', 'ControlApiError', `return {${block}}}`)(api(over), (_: string, one: never) => sent.push(one), '', ControlApiError) as { endSession: (id: string, by: string) => boolean }
+        const { endSession } = new Function('controlApiService', 'broadcast', 'PHONE_ENDED_SESSION_CHANNEL', 'ControlApiError', 'sessionById', 'runsOnAfterEnd', `return {${block}}}`)(api(over), (_: string, one: never) => sent.push(one), '', ControlApiError, (one: keyof typeof SESSIONS) => SESSIONS[one], runsOnAfterEnd) as { endSession: (id: string, by: string) => boolean }
         expect(endSession(id, 'Galaxy')).toBe(true)
         expect(sent).toMatchObject([{ sessionId: id, name: id, by: 'Galaxy' }])
         return sent[0].runsOn === true
     }
-    expect(['theirs', 'owned', 'my tmux', 'our tmux', 'here'].map((id) => told(id))).toEqual([true, true, true, false, false])
-    expect(['theirs', 'owned', 'my tmux'].map((id) => told(id, [id]))).toEqual([false, false, false])
+    expect(['theirs', 'owned', 'my tmux', 'my tmux, dropped', 'our tmux', 'here'].map((id) => told(id))).toEqual([true, true, true, true, false, false])
+    expect(['theirs', 'owned', 'my tmux', 'my tmux, over'].map((id) => told(id, [id]))).toEqual([false, false, false, false])
 })

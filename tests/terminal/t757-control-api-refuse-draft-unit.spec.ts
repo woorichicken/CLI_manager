@@ -515,7 +515,7 @@ test('T757 force overrides draft protection for the first prompt', async ({ api 
 for (const force of [false, true]) {
     test(`T1945 MCP reports a detached view and preserves handover details (force=${force})`, async ({ api }) => {
         Object.assign(api.sessions.find(s => s.id === 'codex')!, force
-            ? { remote: { host: 'away', hostOwned: true } } : { fromOtherMac: { from: 'away' } })
+            ? { remote: { host: 'away', via: 'daemon', hostOwned: true } } : { fromOtherMac: { from: 'away' } })
         api.relations.recordOpened('codex', 'child')
         api.show('codex', fixture('prompts/codex-0.166-table-idle.ans'))
         expect(await api.mcp({ session_id: 'codex', hand_to: 'heir', force })).toMatchObject({
