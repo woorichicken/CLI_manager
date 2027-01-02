@@ -1,7 +1,7 @@
 import './fixtures/memory-local-storage'
 import { expect, test } from '@playwright/test'
 import { ID, twoSenders } from './fixtures/two-senders'
-import { draftFromTerminal } from '../../src/renderer/src/components/ChatView/draftHandoff'
+import { draftFromTerminal, noteRefused } from '../../src/renderer/src/components/ChatView/draftHandoff'
 import { readDraft, returnToDraft } from '../../src/renderer/src/components/ChatView/draftStore'
 import type { ChatTransport } from '../../src/shared/conversation'
 
@@ -20,6 +20,7 @@ for (const [words, since, kept] of [
     expect(it.pane.draft.trim()).toBe(words.trim())
     if (since) returnToDraft(session, since)
     returnToDraft(session, words)
+    noteRefused(session, { line: words, words, paths: [] })
     await draftFromTerminal({ takeTerminalDraft: () => it.chat.takeTerminalDraft(ID) } as unknown as ChatTransport, session)
     expect([readDraft(session), it.pane.draft, it.prompts]).toEqual([kept, '', []])
 })

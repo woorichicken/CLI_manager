@@ -2,7 +2,6 @@ import { useSyncExternalStore } from 'react'
 import type { ChatTransport } from '../../../../shared/conversation'
 import { splitReply } from '../../../../shared/replyTo'
 import { readAttachments } from './attachmentStore'
-import { fileMention } from './chatLib'
 import { addToDraft, readDraft, replaceDraft } from './draftStore'
 
 /**
@@ -77,15 +76,31 @@ export async function draftToTerminal(transport: ChatTransport, sessionId: strin
     else if (result.reason === 'screen_behind') showHandoffNotice(sessionId, HANDOFF_TEXT.behind)
 }
 
-/** A message the terminal took without its Enter came back to the Chat box, as its first line, and is in the input line too. */
-function opensDraft(sessionId: string, line: string): boolean {
+interface RefusedMessage {
+    /** As it was typed into the terminal. */
+    line: string
+    /** What went back into the Chat box, next to `paths`. */
+    words: string
+    paths: string[]
+}
+
+/** Per session, a message that came back to the Chat and may be in the terminal's input line too. */
+const refused = new Map<string, RefusedMessage>()
+
+export function noteRefused(sessionId: string, message: RefusedMessage | null): void {
+    if (message) refused.set(sessionId, message)
+    else refused.delete(sessionId)
+}
+
+/** `line` is the message that was refused, and the Chat still begins with it. */
+function isBackInChat(sessionId: string, line: string): boolean {
+    const message = refused.get(sessionId)
     // the terminal draws decomposed letters composed, and nothing for a space at the end
     const shown = (text: string): string => text.normalize('NFC').trimEnd()
-    const { words } = splitReply(readDraft(sessionId))
-    const first = words.split('\n')[0]
-    if (!first.trim() && words.trim()) return false
-    const files = readAttachments(sessionId).flatMap(({ path }) => (path ? [fileMention(path)] : []))
-    return [first, [...files, first].join(' ')].some((sent) => shown(sent) === shown(line))
+    if (!message || shown(message.line) !== shown(line)) return false
+    const attached = readAttachments(sessionId).map(({ path }) => path)
+    const back = message.paths.every((path) => attached.includes(path)) ? message.words : message.line
+    return !back.trim() || shown(splitReply(readDraft(sessionId)).words.trimStart().split('\n')[0]) === shown(back.trimStart())
 }
 
 /** Leaving the terminal for Chat. */
@@ -94,11 +109,12 @@ export async function draftFromTerminal(transport: ChatTransport, sessionId: str
     const result = await transport.takeTerminalDraft(sessionId).catch(() => null)
     if (!result) return
     if (result.status === 'moved') {
-        if (!opensDraft(sessionId, result.text)) addToDraft(sessionId, result.text)
+        if (!isBackInChat(sessionId, result.text)) addToDraft(sessionId, result.text)
     } else if (result.status === 'left') {
         const texts: Partial<Record<typeof result.reason, string>> = { several_lines: HANDOFF_TEXT.severalLines, screen_behind: HANDOFF_TEXT.unread }
         showHandoffNotice(sessionId, texts[result.reason] ?? HANDOFF_TEXT.kept)
     }
+    if (result.status !== 'left') noteRefused(sessionId, null)
 }
 
 /**

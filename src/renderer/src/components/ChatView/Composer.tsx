@@ -11,6 +11,7 @@ import { CommentCard, ReplyCard } from './ReplyCard'
 import { QuickReplyRow } from './QuickReplyRow'
 import { appendDraft, onDraftReplaced, readAnswerDialog, readDraft, readDraftTarget, replaceDraft, returnToDraft, saveDraft } from './draftStore'
 import { readAttachments, updateAttachments, useAttachments, type Attachment } from './attachmentStore'
+import { noteRefused } from './draftHandoff'
 import { DictationButton } from './DictationButton'
 import { useChatZoom } from './chatZoom'
 import { useDictation } from './useDictation'
@@ -718,6 +719,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             result = { status: 'rejected', reason: 'not_running', message: error instanceof Error ? error.message : String(error) }
         }
         setSending((count) => count - 1)
+        if (result.status !== 'rejected' || result.reason === 'not_submitted') {
+            const isBack = result.status === 'rejected' && taken
+            noteRefused(sessionId, isBack ? { line: outgoing, words: isBack.text, paths: isBack.attachments.flatMap(({ path }) => path ?? []) } : null)
+        }
         if (result.status === 'rejected' && (gone.current || shownSession.current !== sessionId)) {
             // this box is closed or shows another session: what was written in this one since is in its saved draft
             const { words: since, ...sinceQuotes } = splitReply(readDraft(sessionId))
