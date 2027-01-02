@@ -284,10 +284,9 @@ export class HostSessions {
     multipleOwners(id: string, known: string[]): boolean {
         const macs = new Set(known)
         const { dismissed } = this.settings()
-        for (const { target } of this.deps.hosts()) {
-            const mac = this.deps.macOf?.(target)
-            // one Mac under two names, neither known yet, must not count as two
-            if (mac && (this.ran.get(target)?.has(id) ?? dismissed[target]?.includes(id))) macs.add(mac)
+        for (const { target, hostId } of this.deps.hosts()) {
+            const live = this.ran.get(target)
+            if (live?.has(id) ?? dismissed[target]?.includes(id)) macs.add(this.deps.macOf?.(target) ?? hostId)
         }
         return macs.size > 1
     }

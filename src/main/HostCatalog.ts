@@ -690,8 +690,8 @@ export class HostCatalog {
 
     sessionMacs(id: string): string[] {
         const macs = this.store.macIds().filter(mac => this.store.liveRows(mac).some(row => row.id === id))
-        for (const entry of this.entries.values()) {
-            if (entry.macId && entry.legacy?.sessions.some(row => row.id === id)) macs.push(entry.macId)
+        for (const [hostId, entry] of this.entries) {
+            if (entry.legacy?.sessions.some(row => row.id === id)) macs.push(entry.macId ?? hostId)
         }
         return macs
     }

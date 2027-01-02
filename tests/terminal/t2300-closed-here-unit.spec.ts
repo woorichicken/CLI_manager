@@ -72,10 +72,9 @@ test('T2300 a retry sees the newly registered Mac, restoration need not wait for
     const seen: string[] = []
     const store = memory({ workspaces: [], hostSessions: { dismissed: { cedar: [id] } } })
     let release!: () => void
-    let mac: string | undefined = 'one'
     const stalled = new Promise<void>(resolve => { release = resolve })
     const watch = new HostSessions({
-        store, hosts: () => entries, close() {}, macOf: () => mac,
+        store, hosts: () => entries, close() {},
         list: async target => {
             seen.push(target)
             if (target === 'alias') await stalled
@@ -89,13 +88,12 @@ test('T2300 a retry sees the newly registered Mac, restoration need not wait for
     await nextTurn()
     expect(seen).toEqual(['cedar', ...names])
     expect(watch.multipleOwners(id, ['saved-offline-mac'])).toBe(true)
-    expect(watch.multipleOwners(id, ['one'])).toBe(false)
+    expect(watch.multipleOwners(id, ['cedar'])).toBe(false)
     const result = await Promise.race([watch.restore('cedar', id), nextTurn()])
     release()
     await watch.tick(false)
     expect(result).toBe(true)
-    mac = undefined
-    expect(watch.multipleOwners(id, [])).toBe(false)
+    expect(watch.multipleOwners(id, [])).toBe(true)
 })
 
 test('T2300 only opened sessions count toward four panes and success needs no offline notice', async () => {

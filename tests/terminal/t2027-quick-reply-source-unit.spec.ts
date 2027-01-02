@@ -170,7 +170,7 @@ const run = (code: string, names: Record<string, unknown>): any => new Function(
 
 /** What a look at the other Macs comes to in index.ts, as it is there. */
 function wiring(names: Record<string, unknown>): { onLooked: () => void; hooksSeen: (id: string, mark?: unknown) => void } {
-    const parts = ['hooksSeen', 'onLooked'].map((name) => INDEX.match(new RegExp(`\\n    ${name}: [\\s\\S]*?(?=\\n    [a-zA-Z]+: )`))![0])
+    const parts = ['hooksSeen', 'onLooked'].map((name) => INDEX.match(new RegExp(`\\n    ${name}: \\([\\s\\S]*?(?=\\n    [a-zA-Z]+: )`))![0])
     return run(`{${parts.join('')}}`, { macGroup: { look: async () => undefined }, broadcast: () => undefined, MAC_GROUP_CHANNEL: '', hookShare: { seen: () => undefined }, ...names })
 }
 
