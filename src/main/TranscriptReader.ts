@@ -37,6 +37,8 @@ const CHUNK_BYTES = 1024 * 1024
 const STATUS_TAIL_BYTES = 256 * 1024
 const WORK_TAIL_BYTES = 256 * 1024
 const WORK_GROWTH = 4
+/** How often one Work read starts over because another file took the place of the one it was reading. */
+const WORK_REREADS = 2
 /** Codex can start a new rollout segment mid-thread: look for new files this often. */
 const RELOCATE_MS = 10_000
 
@@ -216,11 +218,13 @@ export class TranscriptReader {
         if (!segments.length) return
         const ancestors = segments.slice(0, -1).map(segment => segment.path)
         const max = this.deps.firstReadBytes ?? MAX_FIRST_READ_BYTES
+        let rereads = 0
         for (let budget = Math.min(WORK_TAIL_BYTES, max); ; ) {
             const state = this.freshState(agent, id, segments)
             const chunks = this.feed(state, budget)
             while (!chunks.next().done) await new Promise<void>(resolve => setImmediate(resolve))
-            if (state.files.some(wasReplaced)) {
+            if (rereads < WORK_REREADS && state.files.some(wasReplaced)) {
+                rereads++
                 await new Promise<void>(resolve => setImmediate(resolve))
                 continue
             }

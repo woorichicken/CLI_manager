@@ -108,24 +108,29 @@ last bytes came from the shell: it may hold two files, which coming anew puts ri
 A copy holds the end of a long conversation, not all of it (2027-01-02: the copies had grown to 11 GB on each of two Macs,
 the largest 1 GB, and one of those disks had 8 GB left). A Chat reads the last 16 MB of a log when it opens, so that is
 what a copy keeps and what comes from the host at first. Until then a Chat opened while a new long conversation was
-still being copied from its beginning showed all of it until it was closed; now it shows what opening it again would.
+still being copied from its beginning showed all of it until it was let go (below); now it shows what opening it again
+after that would.
 The log itself stays whole on its Mac.
 
 The bytes before stay out as a hole at the front of the file. An offset in the copy is then still one in the host's log,
 so going on and comparing the end work as they did. APFS frees the disk only under a hole of 16 MB or more (measured on
 macOS 15.6 and 26.2), so a copy of up to 32 MB stays whole. A longer one is cut to its last 16 MB each time that frees
 8 MB, one copy per poll, also for sessions whose Mac is not connected. The shorter file is written beside the copy and
-takes its place by a rename once it is on the disk (about 12 ms; the first version emptied the copy before it wrote the end again, which left
-none when the disk was full or the app was killed and the host was off). If it cannot be written, the copy stays as it
-is. What a killed app left of it goes at the next start.
+takes its place by a rename once it is on the disk (about 12 ms; the first version emptied the copy before it wrote the
+end again, which left none when the disk was full or the app was killed and the host was off). If it cannot be written,
+the copy stays as it is, and is tried again when something new comes for it or at the next start of the app, not when
+the disk has room again. What a killed app left of the shorter file goes at the next start.
 
 That is about 32 MB for a session, not a hard limit. A copy is more for a moment when much comes at once (up to 4 MB a
-request), while its bytes are set aside because nothing runs there, and for as long as a Chat holds it: one that is open,
-or was closed less than 30 seconds ago, goes on from its place in the file and reads pictures and whole outputs there
-again, so the copy is cut after that. There is no limit for all copies together: less than 16 MB each would take turns
+request), while its bytes are set aside because nothing runs there, and for as long as the Chat's reader holds it. The
+reader goes on from its place in the file and reads pictures and whole outputs there again. It is let go 30 seconds after
+the last look at a conversation that is idle: no Chat open on the Mac or a phone, no message waiting in the queue, none
+being sent (`ConversationService.idle` · `dropIfIdle`). Each look starts the 30 seconds over, so Work asking again within
+them keeps it held too. There is no limit for all copies together: less than 16 MB each would take turns
 away from Work and the Chat. The copies of that day come to 1.8 GB and 1.6 GB once cut.
 
-Work reads a copy in pieces; if another file took its place meanwhile, it reads once more. The background list tells by
+Work reads a copy in pieces; if another file took its place meanwhile, it reads again, at most twice, and then gives what
+it has: whole turns, perhaps without the first of them. The next ask sees another file and reads anew. The background list tells by
 the bytes before its place, not by the inode, that it can go on. A search for one record stops at the hole.
 
 An OpenCode snapshot is one value of at most 64 MB and is not cut. A Codex log's first line names the session's folder,
@@ -133,10 +138,12 @@ which the `$` menu needs, so the host tells it with every answer; after a restar
 stands in until the first one. The size in Finder stays the full length; `du` shows what the disk holds. On a disk that
 keeps no holes (HFS+, tried once at the start) copies come and stay whole, as before.
 
-An earlier version of the app reads such a copy too, with two differences. Its `$` menu takes the saved folder, for it
-looks for the other in the first line. And a record that is no longer in the copy is looked for through the whole hole:
-1.5 seconds and 11 GB of memory for a conversation of 330 MB. That happens only for an old turn still on the screen
-after its Chat was let go.
+An earlier version of the app reads such a copy too, with two differences, both only where the front is a hole. Its `$`
+menu takes the saved folder, for it looks for the other in the first line; a Codex copy of up to 32 MB that came whole
+still has that line. And a record that is no longer in the copy is looked for through the whole hole, all of it put
+together in one buffer: 1.5 seconds and 11 GB of memory for a conversation of 330 MB. Its limit of 64 MB for one record
+does not end that: it counts only while no line break was seen, and the first line after the hole has one (measured: a
+buffer of 330 MB for a hole of 330 MB). That happens only for an old turn still on the screen after its Chat was let go.
 
 An OpenCode frame with zero size signals a changed snapshot. Fetch these snapshots
 in one separate SSH request per host at a time so a slow transfer or timeout

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import fs, { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, truncateSync, writeFileSync } from 'fs'
+import fs, { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { parseRemoteSync, RemoteTranscripts, type RemoteTranscriptsDeps } from '../../src/main/RemoteTranscripts'
 import { MAX_FIRST_READ_BYTES, TranscriptReader } from '../../src/main/TranscriptReader'
@@ -419,6 +419,45 @@ test('T2278 Work reading in pieces while the copy grows and shrinks gives the tu
         await host.remove()
     }
 })
+
+for (const shrinks of [false, true]) {
+    test(`T2278 Work ends also when its file is replaced again and again (${shrinks ? 'each time by a shorter copy' : 'by the same words'})`, async () => {
+        const host = setup()
+        const file = join(host.box.root, 'replaced.jsonl')
+        const text = Buffer.from(conversation(0, 20))
+        const reader = new TranscriptReader({ claudeConfigDir: () => '', codexHome: () => '', pinnedFile: () => file })
+        let from = 0
+        const replace = (): void => {
+            const fd = openSync(`${file}.next`, 'w')
+            fs.writeSync(fd, text, from, text.length - from, from)
+            closeSync(fd)
+            renameSync(`${file}.next`, file)
+            if (shrinks && from < text.length / 2) from += 100_000
+        }
+        try {
+            replace()
+            const all = host.shownOf(file)!.turns
+            let read
+            const work = (async () => {
+                for await (const next of reader.workReads('k', 'claude', id(0))) read = next
+            })()
+            let isDone = false
+            void work.finally(() => { isDone = true })
+            const began = Date.now()
+            while (!isDone && Date.now() - began < 5_000) {
+                replace()
+                await new Promise((done) => setImmediate(done))
+            }
+            expect(isDone, 'it ended while the file was still being replaced').toBe(true)
+            const { turns, complete } = read!
+            expect(complete).toBe(true)
+            expect(turns.slice(-10), 'the newest turns, whole').toEqual(all.slice(-10))
+            if (!shrinks) expect(turns).toEqual(all)
+        } finally {
+            await host.remove()
+        }
+    })
+}
 
 test('T2278 the background list is the same after the copy shrank, each task once', async () => {
     const task = (n: number): string => [
