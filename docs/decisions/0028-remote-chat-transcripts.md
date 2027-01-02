@@ -32,8 +32,9 @@ when its rows change. The receiving Mac uses the same v1 and v2 turn adapters
 as local Chat. Copying the database would disclose other conversations and
 copying its main file alone could omit the latest committed rows.
 
-The frame starts with `@@ <terminal> <agent> <conversation> <size> <offset> <count> [version] [home]`
-and carries exactly `count` bytes. The home is the `CODEX_HOME` a Codex log is in, in hex. The version is a file inode for logs and a
+The frame starts with `@@ <terminal> <agent> <conversation> <size> <offset> <count> [version] [home] [cwd=<folder>] [tail]`
+and carries exactly `count` bytes. The home is the `CODEX_HOME` a Codex log is in and the folder the one its session
+began in, both in hex. `tail`: the host began anew at `offset`, and what is before it stays there. The version is a file inode for logs and a
 signature of row counts, update times and undo state for OpenCode. JSONL logs
 travel in 4 MiB chunks. OpenCode snapshots are limited to 10,000 rows and 64 MiB.
 A frame without a conversation carries the command lines in front instead (at most 16, of 1,024 characters each). This
@@ -103,6 +104,25 @@ same conversation comes back they are compared in the same way: gone on from if 
 the same, and anew if it differs or if two known versions do. Another conversation or the end of the
 session removes them, and so does the next start of this app. An OpenCode snapshot comes anew, and so does a copy whose
 last bytes came from the shell: it may hold two files, which coming anew puts right.
+
+A copy holds the end of a long conversation, not all of it (2027-01-02: the copies had grown to 11 GB on each of two Macs,
+the largest 1 GB, and one of those disks had 8 GB left). A Chat reads the last 16 MB of a log when it opens, so that is
+what a copy keeps and what comes from the host at first. Until then a Chat opened while a new long conversation was
+still being copied from its beginning showed all of it until it was closed; now it shows what opening it again would.
+The log itself stays whole on its Mac.
+
+The bytes before stay out as a hole at the front of the file. An offset in the copy is then still one in the host's log,
+so going on, comparing the end and an open Chat's place in the file work as they did, and an earlier version of the app
+reads such a copy too. APFS frees the disk only under a hole of 16 MB or more (measured on macOS 15.6 and 26.2), so a
+copy of up to 32 MB stays whole. A longer one is cut in place to its last 16 MB each time that frees 8 MB: one per poll,
+about 20 ms each, also for sessions whose Mac is not connected. That is at most 32 MB for a session, and there is no
+limit for all of them together: less than 16 MB each would take turns away from Work and the Chat. The copies of that
+day come to 1.8 GB and 1.6 GB once cut, and to 2.6 GB and 2.4 GB at most.
+
+An open Chat keeps every turn it holds, so its copy is not cut past the first of them until it is closed. An OpenCode
+snapshot is one value of at most 64 MB and is not cut. A Codex log's first line names the session's folder, which the
+`$` menu needs, so the host tells it with every answer. The size in Finder stays the full length; `du` shows what the
+disk holds. On a disk that keeps no holes (HFS+) the copies stay as long as they were.
 
 An OpenCode frame with zero size signals a changed snapshot. Fetch these snapshots
 in one separate SSH request per host at a time so a slow transfer or timeout

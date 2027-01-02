@@ -11,7 +11,7 @@ import collections, contextlib, hashlib, json, os, pathlib, re, shutil, subproce
 Path = pathlib.Path
 home = Path.home()
 uuid = re.compile(r'[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}')
-rows, chunk, budget = json.loads(sys.argv[1])
+rows, chunk, budget, tail = json.loads(sys.argv[1])
 children = collections.defaultdict(list)
 commands = {}
 groups = {}
@@ -108,7 +108,8 @@ def codex(pid):
             continue
         key = meta.get('id', '')
         if uuid.fullmatch(key) and re.search('-' + key + r'(?:_.*)?\.jsonl$', file.name):
-            matches.add((key, file))
+            cwd = meta.get('cwd')
+            matches.add((key, file, cwd if isinstance(cwd, str) else ''))
     if len(matches) == 1:
         return matches.pop()
 
@@ -116,7 +117,7 @@ def agy(pid):
     locks = {f for f in opened[pid] if f.parent.name == 'presence' and f.suffix == '.lock' and uuid.fullmatch(f.stem)}
     if len(locks) == 1:
         lock = locks.pop()
-        return lock.stem, lock.parent.parent / 'brain' / lock.stem / '.system_generated/logs/transcript_full.jsonl'
+        return lock.stem, lock.parent.parent / 'brain' / lock.stem / '.system_generated/logs/transcript_full.jsonl', ''
 
 def store(pid):
     args = commands[pid]
@@ -208,7 +209,7 @@ def snapshot(row, pid):
         if len(data) <= ${MAX_SESSION_BYTES}:
             return key, version, data
 
-def frame(row, agent='-', key='-', version='-', size=0, offset=0, data=b'', codex_home=''):
+def frame(row, agent='-', key='-', version='-', size=0, offset=0, data=b'', codex_home='', codex_cwd='', from_tail=False):
     if key == '-':
         lines = [line for line in (' '.join(commands[pid]) for pid in row['tree']) if len(line) <= ${FRONT_LINE_CHARS}]
         data = '\n'.join(lines[:${FRONT_LINES}]).encode()
@@ -216,6 +217,10 @@ def frame(row, agent='-', key='-', version='-', size=0, offset=0, data=b'', code
     header = '@@ %s %s %s %d %d %d %s' % (row['sessionId'], agent, key, size, offset, len(data), version)
     if codex_home:
         header += ' ' + os.fsencode(codex_home).hex()
+    if codex_cwd:
+        header += ' cwd=' + codex_cwd.encode('utf-8', 'replace').hex()
+    if from_tail:
+        header += ' tail'
     if row.get('code'):
         status = code_exit(row['code'])
         if status is not None:
@@ -239,6 +244,7 @@ def claude_folder(pid):
 def copy(row):
     global budget
     for pid in row['tree']:
+        cwd = ''
         agent = program(commands[pid])
         config = claude_folder(pid)
         registry = config / 'sessions' / (str(pid) + '.json')
@@ -269,7 +275,7 @@ def copy(row):
                 if any(program(commands[child]) == agent for child in children[pid]):
                     continue
                 return frame(row) if pid in folders or pid in opened else None
-            key, file = result
+            key, file, cwd = result
         else:
             continue
         if not file or not file.is_file():
@@ -282,10 +288,13 @@ def copy(row):
             if (row['known'] != key or row.get('agent', 'claude') != agent
                     or row.get('version', version) != version or offset > size):
                 offset = 0
+            from_tail = not offset and size > tail
+            if from_tail:
+                offset = size - tail
             stream.seek(offset)
             data = stream.read(min(chunk, budget, size - offset))
             budget -= len(data)
-            return frame(row, agent, key, version, size, offset, data, file.parents[4] if agent == 'codex' else '')
+            return frame(row, agent, key, version, size, offset, data, file.parents[4] if agent == 'codex' else '', cwd, from_tail)
     frame(row)
 
 for line in command(['ps', '-axww', '-o', 'pid=,ppid=,pgid=,tpgid=,args='], check=False):

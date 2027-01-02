@@ -1257,6 +1257,7 @@ const remoteTranscripts = new RemoteTranscripts({
         if (!front || showsTyped(remoteStarts.get(sessionId)?.shell, front, (name) => cliSessionTracker.resolveAlias(name))) endAgentWait(sessionId)
     },
     keeps: (sessionId) => keepsRemoteConversation(sessionId),
+    readsFrom: (sessionId) => chatReader.readsFrom(sessionId),
     dir: path.join(app.getPath('userData'), 'remote-transcripts'),
     // a unix socket path is at most 104 bytes: the temp folder of a Mac is too long for it
     controlDir: remoteSshControlDir,
@@ -2547,8 +2548,11 @@ const remoteCommandOptions = (id: string): RemoteCommandsOptions | undefined => 
     if (conversation?.agent === 'opencode') return { cwd: remote?.cwd }
     if (conversation?.agent !== 'codex') return undefined
     const copy = remoteTranscripts.fileFor(conversation.id, id)
-    return { agent: 'codex', cwd: (copy && codexRolloutCwd(copy)) ?? remote?.cwd, codexHome: remoteTranscripts.codexHomeOf(id) }
+    const cwd = remoteTranscripts.codexCwdOf(id) ?? (copy && codexRolloutCwd(copy)) ?? remote?.cwd
+    return { agent: 'codex', cwd, codexHome: remoteTranscripts.codexHomeOf(id) }
 }
+
+const chatReader: TranscriptReader = new TranscriptReader({ claudeConfigDir: claudeConfigDirFor, codexHome, agyHome, opencodeStore, pinnedFile: (id, key) => remoteTranscripts.fileFor(id, key) })
 
 const conversationService: ConversationService = new ConversationService({
     planFolder: (id) => path.join(claudeConfigDirFor(id), 'plans'),
@@ -2576,7 +2580,7 @@ const conversationService: ConversationService = new ConversationService({
         }
         return null
     },
-    reader: new TranscriptReader({ claudeConfigDir: claudeConfigDirFor, codexHome, agyHome, opencodeStore, pinnedFile: (id, key) => remoteTranscripts.fileFor(id, key) }),
+    reader: chatReader,
     listCommands: createChatCommandLister({ home: os.homedir(), xdgConfigHome: process.env.XDG_CONFIG_HOME, claudeConfigDir, codexHome, agyHome }, (asked) => folderReads.commands(asked)),
     remoteCommands: {
         read: (id) => {

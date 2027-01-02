@@ -485,6 +485,11 @@ export class TranscriptReader {
         return null
     }
 
+    /** The first byte of the conversation's file that what is held for `key` was read from, and may be read from again. */
+    readsFrom(key: string): number | undefined {
+        return this.states.get(key)?.floor
+    }
+
     forget(key: string): void {
         this.states.delete(key)
         this.opencodeStates.delete(key)
@@ -533,11 +538,12 @@ export class TranscriptReader {
                 budget = 0
                 break
             }
+            if (state.files.length === 1 && !skipTo.size && startsInHole(state.files[0].path)) skipTo.set(0, 0)
             for (const [index, start] of skipTo) {
                 state.files[index].offset = start
                 // Mid-line start: the bytes up to the next newline are a cut record.
                 state.files[index].carry = Buffer.alloc(0)
-                if (start > 0 && start < sizes[index]) this.skipToNextLine(state.files[index])
+                if (start < sizes[index]) this.skipToNextLine(state.files[index])
                 state.truncated = true
             }
             state.floor = state.files[0]?.offset ?? 0
@@ -853,6 +859,17 @@ export class TranscriptReader {
         }
         // `rollout-<time>-…`: the name sorts by start time; segments of one thread follow it.
         return found.sort((a, b) => a.split('/').pop()!.localeCompare(b.split('/').pop()!))
+    }
+}
+
+/** Another Mac's conversation is copied from its end when it is long (RemoteTranscripts): no byte of a log is 0. */
+function startsInHole(path: string): boolean {
+    const first = Buffer.alloc(1)
+    const fd = openSync(path, 'r')
+    try {
+        return readSync(fd, first, 0, 1, 0) === 1 && first[0] === 0
+    } finally {
+        closeSync(fd)
     }
 }
 

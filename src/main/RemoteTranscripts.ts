@@ -8,11 +8,13 @@ import { join } from 'path'
 import type { TerminalSession, Workspace, NewSessionView } from '../shared/types'
 import type { RemoteConversationChange, RemoteConversation, RemoteTarget, RemoteTmuxRef } from '../shared/remoteSession'
 import { isValidRemoteHost, isValidTmuxName, remoteTmuxSessionFor, REMOTE_TMUX_SOCKET, shQuote } from '../shared/remoteSession'
+import { hostFolder } from './RemoteCommands'
 import { FIND_PYTHON } from './remoteCodexSkillsProbe'
 import { FRONT_LINE_CHARS, FRONT_LINES, remoteTranscriptProbe } from './remoteTranscriptProbe'
 import { OPENCODE_SESSION_ID } from './transcript/opencodeTranscript'
 import { MAX_SESSION_BYTES } from './transcript/opencodeStore'
 import { appLog } from './appLog'
+import { MAX_FIRST_READ_BYTES } from './TranscriptReader'
 
 type Agent = RemoteConversation['agent']
 
@@ -39,6 +41,12 @@ const LAG_TO_LOG_MS = 60_000
 /** How much of a copy's end is asked for again after a restart, to see that the host's file still goes on from it. */
 const RESUME_OVERLAP_BYTES = 4 * 1024
 const ASIDE = '.aside'
+/** What a copy keeps of a longer conversation, from its end: all that a Chat opened now reads. */
+const KEPT_BYTES = MAX_FIRST_READ_BYTES
+/** APFS frees the disk under a hole from this size on; a shorter one is written out as zeros (macOS 15.6 · 26.2, 2027-01-02). */
+const MIN_HOLE_BYTES = 16 * 1024 * 1024
+/** A copy is cut when that frees as much: each cut writes the kept bytes once more. */
+const MIN_FREED_BYTES = 8 * 1024 * 1024
 /** A copy known to miss bytes of its log is «behind» after this long: a usual answer is taken in within a request or two. */
 export const REMOTE_BEHIND_AFTER_MS = 4_000
 /**
@@ -79,12 +87,16 @@ export interface RemoteSyncFrame {
     exitCode?: number
     /** The CODEX_HOME its log is in: the process may have one of its own. */
     codexHome?: string
+    /** The folder a Codex session began in: a copy that starts later does not hold the line that says it. */
+    codexCwd?: string
+    /** The host began anew, at `offset`: what is before it stays there. */
+    fromTail?: boolean
     /** No conversation was found: the command lines in front there. Not to be kept or logged. */
     front?: string[]
 }
 
 export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk = REMOTE_SYNC_CHUNK_BYTES, budget = REMOTE_SYNC_BUDGET.max): string {
-    const request = shQuote(JSON.stringify([rows, chunk, budget]))
+    const request = shQuote(JSON.stringify([rows, chunk, budget, KEPT_BYTES]))
     const probe = rows.some(row => row.code) ? remoteCodeResultProbe + remoteTranscriptProbe : remoteTranscriptProbe
     const lines = [
         `printf '%s\\n' ${shQuote(sentinel)}`,
@@ -121,10 +133,11 @@ export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk 
         '  [ "$conv" = "$known" ] || off=0',
         '  size=$(wc -c < "$file" | tr -d \' \')',
         '  [ "$size" -lt "$off" ] && off=0',
+        `  from=; [ "$off" -eq 0 ] && [ "$size" -gt ${KEPT_BYTES} ] && { off=$((size - ${KEPT_BYTES})); from=' tail'; }`,
         `  n=$((size - off)); [ "$n" -gt ${chunk} ] && n=${chunk}`,
         '  [ "$n" -gt "$left" ] && n=$left',
         '  left=$((left - n))',
-        '  printf \'@@ %s claude %s %s %s %s\\n\' "$sid" "$conv" "$size" "$off" "$n"',
+        '  printf \'@@ %s claude %s %s %s %s%s\\n\' "$sid" "$conv" "$size" "$off" "$n" "$from"',
         '  [ "$n" -gt 0 ] && tail -c +$((off + 1)) "$file" | head -c "$n"',
         '  return 0',
         '}'
@@ -161,9 +174,9 @@ export function parseRemoteSync(output: Buffer, sentinel: string, wanted?: Reado
     while (at < output.length) {
         const newline = output.indexOf(0x0a, at)
         if (newline < 0) break
-        const header = /^@@ (\S+) (?:(claude|codex|agy|opencode|-) )?(\S+) (\d+) (\d+) (\d+)(?: ([a-f0-9]{1,64}|-))?(?: ((?:[a-f0-9]{2})+))?(?: exit=(\d{1,3}))?$/.exec(output.subarray(at, newline).toString('utf8'))
+        const header = /^@@ (\S+) (?:(claude|codex|agy|opencode|-) )?(\S+) (\d+) (\d+) (\d+)(?: ([a-f0-9]{1,64}|-))?(?: ((?:[a-f0-9]{2})+))?(?: cwd=((?:[a-f0-9]{2})+))?(?: (tail))?(?: exit=(\d{1,3}))?$/.exec(output.subarray(at, newline).toString('utf8'))
         if (!header) break
-        const [, sessionId, kind, id, total, startAt, length, version, home, exit] = header
+        const [, sessionId, kind, id, total, startAt, length, version, home, cwd, tail, exit] = header
         const size = Number(total)
         const offset = Number(startAt)
         const count = Number(length)
@@ -179,8 +192,14 @@ export function parseRemoteSync(output: Buffer, sentinel: string, wanted?: Reado
         // a session answers once — a flood of frames cannot grow this list (review)
         if (wanted && (!wanted.has(sessionId) || frames.some((frame) => frame.sessionId === sessionId))) continue
         const bytes = output.subarray(newline + 1, end)
-        if (conversation) frames.push({ sessionId, agent, conversation, version, size, offset, bytes, ...(home ? { codexHome: Buffer.from(home, 'hex').toString('utf8') } : {}) })
-        else frames.push({ sessionId, agent, conversation, version, size: 0, offset, bytes: Buffer.alloc(0), front: bytes.toString('utf8').split('\n') })
+        if (conversation) {
+            frames.push({
+                sessionId, agent, conversation, version, size, offset, bytes,
+                ...(home ? { codexHome: Buffer.from(home, 'hex').toString('utf8') } : {}),
+                ...(cwd ? { codexCwd: Buffer.from(cwd, 'hex').toString('utf8') } : {}),
+                ...(tail ? { fromTail: true } : {})
+            })
+        } else frames.push({ sessionId, agent, conversation, version, size: 0, offset, bytes: Buffer.alloc(0), front: bytes.toString('utf8').split('\n') })
         if (exit !== undefined && Number(exit) <= 255) frames[frames.length - 1].exitCode = Number(exit)
         if (wanted && frames.length === wanted.size) break
     }
@@ -210,6 +229,8 @@ export interface RemoteTranscriptsDeps {
     onAgent?: (sessionId: string, front?: string[]) => void
     /** The saved conversation is being opened again in this session: «none runs there», or its file missing, is not believed yet. */
     keeps?: (sessionId: string) => boolean
+    /** The first byte of its copy that an open Chat may read again. */
+    readsFrom?: (sessionId: string) => number | undefined
     /** Folder for the copies. */
     dir: string
     /** ssh program (tests: a fake one). */
@@ -343,11 +364,20 @@ function fileSize(path: string): number {
     return statSync(path, { throwIfNoEntry: false })?.size ?? 0
 }
 
+function bytesOnDisk(stat: { blocks: number }): number {
+    return stat.blocks * 512
+}
+
 /** Copies remote transcripts to this Mac, one tick at a time (decision 0028). */
 export class RemoteTranscripts {
     private readonly copies = new Map<string, Copy>()
     private readonly held = new Map<string, RemoteConversation>()
     private readonly codexHomes = new Map<string, string>()
+    private readonly codexCwds = new Map<string, string>()
+    /** Sessions whose copy may take more of the disk than it needs: after the app starts all, then those that grew. */
+    private toCut: Set<string> | null = null
+    /** False on a disk that keeps no holes: each cut would only write the same again. */
+    private canCut = true
     private readonly budgets = new Map<string, number>()
     private readonly pendingProbes = new Map<string, Set<string>>()
     private readonly pendingSnapshots = new Map<string, Set<string>>()
@@ -415,6 +445,11 @@ export class RemoteTranscripts {
         return this.codexHomes.get(sessionId)
     }
 
+    /** The folder its Codex session began in, as the host last told it. */
+    codexCwdOf(sessionId: string): string | undefined {
+        return this.codexCwds.get(sessionId)
+    }
+
     remember(sessionId: string, conversation: RemoteConversation | null): void {
         if (conversation) this.held.set(sessionId, conversation)
         else this.held.delete(sessionId)
@@ -427,12 +462,15 @@ export class RemoteTranscripts {
         this.copies.delete(sessionId)
         this.standings.delete(sessionId)
         this.codexHomes.delete(sessionId)
+        this.codexCwds.delete(sessionId)
+        this.toCut?.delete(sessionId)
         this.remember(sessionId, null)
         rmSync(this.copyPath(sessionId), { force: true })
         rmSync(this.asidePath(sessionId), { force: true })
     }
 
     async tick(): Promise<void> {
+        this.cutOne()
         const byHost = new Map<string, RemoteTranscriptSession[]>()
         const sessions = this.deps.sessions()
         const now = Date.now()
@@ -589,7 +627,12 @@ export class RemoteTranscripts {
         for (const frame of await this.request(host, rows, this.pendingProbes)) {
             if (frame.exitCode !== undefined) this.deps.onExitCode?.(frame.sessionId, frame.exitCode)
             this.deps.onAgent?.(frame.sessionId, frame.front)
-            if (frame.codexHome) this.codexHomes.set(frame.sessionId, frame.codexHome)
+            if (frame.codexHome) {
+                this.codexHomes.set(frame.sessionId, frame.codexHome)
+                const cwd = hostFolder(frame.codexCwd)
+                if (cwd) this.codexCwds.set(frame.sessionId, cwd)
+                else this.codexCwds.delete(frame.sessionId)
+            }
             if (frame.agent === 'opencode' && frame.size === 0) {
                 changed.add(frame.sessionId)
                 this.noteLeft(frame.sessionId, 1)
@@ -604,13 +647,15 @@ export class RemoteTranscripts {
         const { sessionId, conversation, agent } = frame
         const version = frame.version === '-' ? undefined : frame.version
         let { offset, bytes } = frame
+        const isAnew = !offset || frame.fromTail === true
+        if (isAnew && !bytes.length) offset = 0
         const previous = this.copies.get(sessionId)
         const empty = conversation === null || (frame.size === 0 && conversation === (previous?.conversation ?? this.held.get(sessionId)?.id))
         if (empty && this.deps.keeps?.(sessionId)) return this.noteLeft(sessionId, 0)
         const changed = previous ? previous.conversation !== conversation || previous.agent !== agent
             : Boolean(conversation || this.held.has(sessionId))
         const asked = previous?.aside ?? previous
-        if (offset) {
+        if (!isAnew) {
             if (!asked) return
             const { end } = asked
             const isAnother = asked.version && version && asked.version !== version
@@ -638,10 +683,10 @@ export class RemoteTranscripts {
         }
         const isGone = frame.size === 0 && (conversation === null || (conversation === asked?.conversation && agent === asked.agent))
         const aside = isGone ? previous?.aside ?? this.setAside(sessionId, previous) : undefined
-        if (!aside && !offset && (changed || previous?.aside)) rmSync(this.asidePath(sessionId), { force: true })
-        if (bytes.length > 0 || (!offset && (changed || previous?.offset))) this.write(sessionId, offset, bytes)
+        if (!aside && isAnew && (changed || previous?.aside)) rmSync(this.asidePath(sessionId), { force: true })
+        if (bytes.length > 0 || (isAnew && (changed || previous?.offset))) this.write(sessionId, offset, bytes, isAnew)
         const copied = offset + bytes.length
-        const left = frame.size - copied
+        const left = copied ? frame.size - copied : Math.min(frame.size, KEPT_BYTES)
         const same = conversation && conversation === asked?.conversation && agent === asked.agent ? asked : undefined
         const byShell = bytes.length ? !version : same?.byShell ?? !version
         this.copies.set(sessionId, { conversation, agent, version: version ?? same?.version, byShell, offset: copied, left, aside })
@@ -658,7 +703,7 @@ export class RemoteTranscripts {
         const copy = this.copies.get(sessionId)
         if (!copy) return
         rmSync(this.asidePath(sessionId), { force: true })
-        this.copies.set(sessionId, { conversation: copy.conversation, agent: copy.agent, version: (copy.aside ?? copy).version, offset: 0, left: size })
+        this.copies.set(sessionId, { conversation: copy.conversation, agent: copy.agent, version: (copy.aside ?? copy).version, offset: 0, left: Math.min(size, KEPT_BYTES) })
         this.noteLeft(sessionId, size)
     }
 
@@ -704,18 +749,68 @@ export class RemoteTranscripts {
         }
     }
 
-    /** Writes `bytes` at `offset`, cutting the copy there first (0 = start over). 0600 in a 0700 folder. */
-    private write(sessionId: string, offset: number, bytes: Buffer): void {
+    /**
+     * Cuts one copy that takes more of the disk than it needs to its last KEPT_BYTES. Not past what an open Chat holds:
+     * that one waits until it is closed. Not an OpenCode snapshot, which is one value.
+     */
+    private cutOne(): void {
+        this.toCut ??= new Set(this.held.keys())
+        for (const sessionId of this.toCut) {
+            if (!this.canCut) return
+            const agent = this.copies.get(sessionId)?.agent ?? this.held.get(sessionId)?.agent
+            const path = this.copyPath(sessionId)
+            const stat = statSync(path, { throwIfNoEntry: false })
+            const freedFrom = (from: number): number => stat && from >= MIN_HOLE_BYTES ? bytesOnDisk(stat) - (stat.size - from) : 0
+            const wanted = (stat?.size ?? 0) - KEPT_BYTES
+            if (!stat || !agent || agent === 'opencode' || freedFrom(wanted) < MIN_FREED_BYTES) {
+                this.toCut.delete(sessionId)
+                continue
+            }
+            const from = Math.min(wanted, this.deps.readsFrom?.(sessionId) ?? wanted)
+            if (freedFrom(from) < MIN_FREED_BYTES || stat.size - from > 2 * KEPT_BYTES) continue
+            this.toCut.delete(sessionId)
+            try {
+                this.cut(path, from)
+                this.canCut = bytesOnDisk(statSync(path)) < bytesOnDisk(stat)
+            } catch {
+                this.copies.delete(sessionId)
+            }
+            return
+        }
+    }
+
+    /**
+     * Frees the disk under the bytes before `from` and leaves the rest where it stands: an offset in the copy is one in
+     * the host's file, and the file stays the same one for a Chat that reads it. Killed in between, the copy is shorter.
+     */
+    private cut(path: string, from: number): void {
+        const fd = openSync(path, 'r+')
+        try {
+            const kept = Buffer.alloc(fstatSync(fd).size - from)
+            if (readSync(fd, kept, 0, kept.length, from) !== kept.length) return
+            ftruncateSync(fd, 0)
+            for (let at = 0; at < kept.length; ) at += writeSync(fd, kept, at, kept.length - at, from + at)
+        } finally {
+            closeSync(fd)
+        }
+    }
+
+    /**
+     * Writes `bytes` at `offset`, cutting the copy there first; `isAnew`: nothing of the copy before stays, and what is
+     * before `offset` is a hole. 0600 in a 0700 folder.
+     */
+    private write(sessionId: string, offset: number, bytes: Buffer, isAnew: boolean): void {
         mkdirSync(this.deps.dir, { recursive: true, mode: 0o700 })
         const path = this.copyPath(sessionId)
         const fd = openSync(path, existsSync(path) ? 'r+' : 'w', 0o600)
         try {
-            ftruncateSync(fd, offset)
+            ftruncateSync(fd, isAnew ? 0 : offset)
             if (bytes.length > 0) writeSync(fd, bytes, 0, bytes.length, offset)
         } finally {
             closeSync(fd)
         }
         chmodSync(path, 0o600)
+        this.toCut?.add(sessionId)
     }
 
     hasReadableCopy(sessionId: string): boolean {
