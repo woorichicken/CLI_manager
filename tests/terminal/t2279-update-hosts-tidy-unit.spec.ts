@@ -100,6 +100,10 @@ for (const [name, answer] of [
     ['an error is not one of ours', { stdout: `${S}\nerror=ls\nend=1\n` }],
     ['a removed name is cut', { stdout: WHOLE.replace(GONE, 'removed=1.5') }],
     ['a kept line is cut', { stdout: WHOLE.replace('end=1', 'kept=1.51.0-20261120T000000 op\nend=1') }],
+    ['a folder is named twice', { stdout: WHOLE.replace(GONE, `${GONE}\n${GONE}`) }],
+    ['a folder is both removed and kept', { stdout: WHOLE.replace('end=1', 'kept=1.52.0-20261201T000000 newer\nend=1') }],
+    ['more comes after the last line', { stdout: `${WHOLE}removed=1.51.0-20261120T000000\n` }],
+    ['the last line comes twice', { stdout: `${WHOLE}end=1\n` }],
     ['the copy to go back to is not named', { stdout: `${S}\n${GONE}\nend=1\n` }]
 ] as [string, Answer][]) {
     test(`T2279 an answer that is not whole claims nothing: ${name}`, async () => {
@@ -146,8 +150,8 @@ function world() {
     // the daemon this Mac really runs is not part of the test
     tool('ps', `/bin/ps "$@" | grep -E "${home}|/bin/sh -s$"; exit 0`)
     const left = () => fs.readdirSync(root).sort()
-    const tidy = (lsof = '/usr/sbin/lsof') => {
-        const script = (hosts.tidyScript({ dir: DIR }) as string).replace('/usr/sbin/lsof', `'${lsof}'`)
+    const tidy = (lsof = '/usr/sbin/lsof', edit = (script: string) => script) => {
+        const script = edit((hosts.tidyScript({ dir: DIR }) as string).replace('/usr/sbin/lsof', `'${lsof}'`))
         const result = spawnSync('/bin/sh', ['-s'], { input: script, encoding: 'utf-8', cwd: home, env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` } })
         return { report: hosts.parseReport(result.stdout), stderr: result.stderr }
     }
@@ -176,17 +180,19 @@ test('T2279 (real sh) the script parses and only past update folders nobody has 
     fs.writeFileSync(path.join(w.root, '1.41.0-20260902T000000'), 'a file')
     fs.mkdirSync(path.join(w.root, '1.55.0-20261219T010204', 'new'), { recursive: true })
     fs.mkdirSync(path.join(w.root, '1.42.0-20260903T000000', 'keep-me'), { recursive: true })
+    for (const n of ['1.42.0-20260903T000000', '1.43.0-20260904T000000']) fs.mkdirSync(path.join(w.root, n, 'old', 'CLI Manager.app'), { recursive: true })
     fs.mkdirSync(path.join(w.root, '1.43.0-20260904T000000', 'old', '.DS_Store', 'mine'), { recursive: true })
     fs.writeFileSync(path.join(w.root, PAST[0], 'old', '.DS_Store'), 'x')
     fs.mkdirSync(path.join(w.root, PAST[0], 'new'))
     fs.mkdirSync(path.join(w.root, PAST[0], 'mnt'))
-    fs.mkdirSync(path.join(w.root, '1.44.0-20260905T000000', 'rejected-CLI Manager.app', 'Contents'), { recursive: true })
+    // such a name must not be read as the start of the answer
+    fs.mkdirSync(path.join(w.root, S))
     const before = w.left()
 
     const { report } = w.tidy(w.fakeLsof(w.daemon(w.exeOf(PAST[1]))))
     expect(report.error).toBeUndefined()
     expect(report.end).toBe('1')
-    const gone = [PAST[0], PAST[2], '1.44.0-20260905T000000'].sort()
+    const gone = [PAST[0], PAST[2]]
     expect([...report.removed].sort()).toEqual(gone)
     expect(w.left()).toEqual(before.filter((n) => !gone.includes(n)))
     expect(report.kept).toEqual(expect.arrayContaining([`${DIR} current`, `${PAST[1]} open 4487`, '1.55.0-20261219T010204 newer', '1.42.0-20260903T000000 extra', '1.43.0-20260904T000000 extra', '1.40.0-20260901T000000 other', 'notes other']))
@@ -211,6 +217,55 @@ test('T2279 (real sh) an update another Mac may still be preparing stays', () =>
     expect(report.removed).toBeUndefined()
     expect(report.kept).toEqual([...PAST.map((n) => `${n} staged`), `${DIR} current`])
     expect(w.left()).toEqual([...PAST, DIR])
+})
+
+test('T2279 (real sh) only the folder of a finished update goes: without the app that was replaced it stays', () => {
+    const w = world()
+    const at = (name: string, ...rest: string[]) => path.join(w.root, name, ...rest)
+    const unfinished = ['1.40.0-20260901T000000', '1.41.0-20260902T000000', '1.42.0-20260903T000000', '1.43.0-20260904T000000', '1.44.0-20260905T000000']
+    fs.mkdirSync(at(unfinished[0]))
+    fs.mkdirSync(at(unfinished[1], 'new'), { recursive: true })
+    fs.mkdirSync(at(unfinished[2], 'old'), { recursive: true })
+    fs.mkdirSync(at(unfinished[3], 'rejected-CLI Manager.app', 'Contents'), { recursive: true })
+    fs.mkdirSync(at(unfinished[4], 'old'), { recursive: true })
+    fs.symlinkSync(at(DIR, 'old', 'CLI Manager.app'), at(unfinished[4], 'old', 'CLI Manager.app'))
+    const { report } = w.tidy(w.fakeLsof([]))
+    expect(report.removed).toEqual(PAST)
+    expect(report.kept).toEqual([...unfinished.map((n) => `${n} staged`), `${DIR} current`])
+})
+
+test('T2279 (real sh) a daemon missing from a later look keeps every folder that look was for', () => {
+    const w = world()
+    const first = path.join(w.home, 'first')
+    fs.writeFileSync(first, w.daemon(w.exeOf(PAST[1])).join('\n') + '\n')
+    const { report } = w.tidy(w.fakeLsof([], { onLook: `[ "$(wc -l < '${w.home}/looks')" -ge 2 ] || cat '${first}'` }))
+    expect(report.removed).toBeUndefined()
+    expect(report.kept).toEqual([...PAST.map((n) => `${n} unsure`), `${DIR} current`])
+})
+
+test('T2279 (real sh) a word from awk is not believed when awk failed', () => {
+    const w = world()
+    w.tool('awk', `case "$*" in *'"free"'*) echo free; exit 1 ;; esac; exec /usr/bin/awk "$@"`)
+    const { report } = w.tidy(w.fakeLsof(w.daemon(w.exeOf(PAST[1]))))
+    expect(report.removed).toBeUndefined()
+    expect(report.kept).toEqual([...PAST.map((n) => `${n} unsure`), `${DIR} current`])
+})
+
+test('T2279 (real sh) a link put in place of the folder just before it is entered is not followed', () => {
+    for (const back of ['', "; rm '$R'; mv '$M' '$R'"]) {
+        const w = world()
+        const outside = path.join(w.home, 'other', 'app-updates')
+        for (const name of [...PAST, DIR]) fs.mkdirSync(path.join(outside, name, 'old', 'CLI Manager.app'), { recursive: true })
+        const moved = path.join(w.home, 'moved')
+        const undo = back.replace(/\$R/g, w.root).replace(/\$M/g, moved)
+        const { report } = w.tidy(w.fakeLsof([]), (script) => {
+            const edited = script.replace('&& cd "$R"', `&& { mv '${w.root}' '${moved}'; ln -s '${outside}' '${w.root}'; cd "$R"${undo}; }`)
+            expect(edited).not.toBe(script)
+            return edited
+        })
+        expect(report.error).toBe('folder')
+        expect(fs.readdirSync(outside).sort()).toEqual([...PAST, DIR])
+    }
 })
 
 test('T2279 (real sh) a folder opened after the first look stays', () => {
@@ -258,6 +313,12 @@ const untrusted: [string, string, (w: World) => string][] = [
         w.daemon(w.exeOf(PAST[1]))
         fs.renameSync(path.join(w.home, 'bin', 'ps'), path.join(w.home, 'bin', 'real-ps'))
         w.tool('ps', `echo >> '${w.home}/calls'; [ "$(wc -l < '${w.home}/calls')" -eq 1 ] || exit 1; exec '${w.home}/bin/real-ps' "$@"`)
+        return w.fakeLsof([])
+    }],
+    ['lsof does not show what the daemon runs and ps fails after a few lines', 'daemon', (w) => {
+        w.daemon(w.exeOf(PAST[1]))
+        fs.renameSync(path.join(w.home, 'bin', 'ps'), path.join(w.home, 'bin', 'real-ps'))
+        w.tool('ps', `echo >> '${w.home}/calls'; [ "$(wc -l < '${w.home}/calls')" -gt 1 ] || exec '${w.home}/bin/real-ps' "$@"; /bin/ps "$@" | grep '/bin/sh -s$'; exit 1`)
         return w.fakeLsof([])
     }],
     ['ps leaves out the step itself', 'ps', (w) => (w.tool('ps', 'exit 0'), w.fakeLsof([]))],
@@ -317,7 +378,7 @@ test('T2279 the real lsof shows an open file, a working folder and a daemon whos
     expect(spawnSync('/usr/bin/cc', [source, '-o', exe], { encoding: 'utf-8' }).stderr).toBe('')
     const running: ChildProcess[] = []
     const folders = [...PAST, '1.52.0-20261205T000000']
-    fs.mkdirSync(path.join(w.root, folders[3], 'old'), { recursive: true })
+    fs.mkdirSync(path.join(w.root, folders[3], 'old', 'CLI Manager.app'), { recursive: true })
     try {
         // started from the installed app, which an update then moves aside — the daemon's own story
         const daemon = spawn(exe, [path.join(installed, 'Contents/Resources/app.asar/out/main/ptyDaemon.js')], { stdio: ['ignore', 'pipe', 'ignore'] })
